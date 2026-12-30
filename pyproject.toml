@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "so101-act-extended"
+version = "0.1.0"
+description = "SO-101 dataset validation and robot-frame features for ACT experiments"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "pyarrow>=14"]
+
+[project.optional-dependencies]
+fk = ["mujoco>=3.2"]
+
+[project.scripts]
+so101-act = "so101_act.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["so101_act*"]
