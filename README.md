@@ -10,9 +10,9 @@ https://github.com/user-attachments/assets/bb79fd2b-d665-4c0d-9519-a5b7c8a8f5be
 
 [Open the MP4 directly](docs/collection/SO101-3-Episode.mp4?raw=true) · [View recording metrics](#three-pick-and-place-demonstrations)
 
-> **Available now** · Dataset inspection, calibrated FK, camera preflight, calibration, FK validation and an experimental LeRobot recorder. Physical teleoperation runs in `--teleop` or `--record` modes. Autopilot and extended ACT training remain planned integrations.
+> **Available now** · Dataset inspection, calibrated FK, camera preflight, calibration, FK validation an experimental LeRobot recorder, and offline episode review and export. Physical teleoperation runs in `--teleop` or `--record` modes. Autopilot and extended ACT training remain planned integrations.
 
-[Live FK results](#live-fk-results) · [Camera setup and rates](#cameras-and-frame-rates) · [Quick start](#quick-start) · [ACT and FK](#act-and-fk) · [System architecture](#architecture) · [Experiment design](#experiment) · [Code map](#code-map)
+[Episode Studio](#episode-studio) · [Live FK results](#live-fk-results) · [Camera setup and rates](#cameras-and-frame-rates) · [Quick start](#quick-start) · [ACT and FK](#act-and-fk) · [System architecture](#architecture) · [Experiment design](#experiment) · [Code map](#code-map)
 
 ## ACT and FK
 
@@ -349,6 +349,37 @@ The adapter reads follower positions during the native motor read. It saves the 
 
 After shutdown, the exporter decodes both videos, checks frame counts and dimensions, and compares Parquet states and actions with the timestamp logs. It publishes the local ZIP only after validation. To retry export from an existing folder, use `python -m so101_act.collect --pack "local/datasets/SESSION"` with the actual session path.
 
+#### Episode Studio
+
+Review a demonstration before it reaches ACT. Episode Studio lines up the scene and wrist videos with the six motor commands, measured joint positions and the 3D FK trajectory in the robot base frame. It runs locally with the motors and cameras disconnected.
+
+![Episode Studio showing trim controls on the left, both cameras and the 3D FK path in the middle, and six motor traces on the right](docs/collection/episode-studio.webp)
+
+*Three episodes reviewed, 1,126 frames selected. Episode 2 keeps frames 67–431 inclusive, or 365 frames (12.17 seconds at 30 Hz).*
+
+Run these commands from the repository root in the activated Python environment.
+
+```shell
+python -m pip install -e ".[fk]" imageio-ffmpeg
+python episode_studio.py
+```
+
+The browser opens a local recording picker. Keep the terminal open and press **Ctrl+C** to stop the server. Studio reads unpacked 30 Hz dual-camera recordings from `local/datasets/` and uses each session’s own `d50/settings/` calibration. Use `python episode_studio.py --parent "path/to/session"` to open another recording folder. Preview and export use FFmpeg from the system path or the executable supplied by `imageio-ffmpeg`.
+
+1. **Inspect the motion.** Click a motor trace to seek, then step through individual frames. Pink bands mark calibrated joint angles outside the MuJoCo model range. A band alone does not establish a hardware limit violation.
+2. **Trim or exclude.** Press **I** at the first frame and **O** at the last. Loop the selection to check both boundaries. Pink dots trace discarded motion. Excluding an episode makes its entire trajectory dotted and keeps it out of the export. Mark an untrimmed episode as reviewed if it needs no edits.
+3. **Save the selection.** Choose **Seçimleri kaydet** to write all decisions to `studio/trim.json` inside the recording folder. The previous plan is backed up as `studio/trim.previous.json`. Each new session opens with full ranges. Choose **Seçimleri yükle** to restore saved decisions before editing or exporting.
+4. **Build the training dataset.** Choose **Eğitim klasörü oluştur** to create a timestamped folder under `local/datasets/training/` for the default layout. Studio keeps every non-excluded episode, including unreviewed ones. Check the review counter first.
+
+| Episode button | Meaning |
+| --- | --- |
+| Gray circle | Awaiting review |
+| Amber with a dot | Unsaved edit |
+| Green check | Reviewed and saved |
+| Red cross | Excluded and saved |
+
+The export trims both camera streams, reindexes frames and episodes, recalculates statistics and retains D50 settings, selected logs and the source selection plan. The original recordings remain intact. Use the exported LeRobot v3 directory for training. The optional CSV contains motor and FK data for analysis only.
+
 ### 04 · Autopilot
 
 The trained policy uses both camera views and the current follower state. FK features must use the same units, coordinate frame and token order as training.
@@ -409,6 +440,8 @@ Our primary metric is the fraction of trials in which the robot grasps the objec
 
 | File | Purpose |
 | --- | --- |
+| [episode_studio.py](episode_studio.py) and [viewer](episode_studio.html) | Review, trim and exclude demonstrations locally |
+| [studio_export.py](studio_export.py) | Build a separate LeRobot v3 training dataset from the saved selections |
 | [collect.py](so101_act/collect.py) | Records demonstrations with optional FK validation and verifies the local ZIP |
 | [validation.py](so101_act/validation.py) | Replays measurements and compares optical and FK poses during teleoperation |
 | [cameras.py](so101_act/cameras.py) | Captures RAW8 and wrist frames, converts pixels and measures stream rates |

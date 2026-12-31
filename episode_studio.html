@@ -1,0 +1,253 @@
+<!doctype html><html lang=tr><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>SO-101 · Episode Studio</title>
+<style>
+*{box-sizing:border-box}body{background:#09131e;color:#ecf4fb;font:14px system-ui;margin:auto;max-width:1500px;padding:18px}header,nav,.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap;justify-content:space-between}h1{font-size:22px;margin:6px 0}small,p,footer{color:#a1b7c9;line-height:1.55}small{font-size:12px}button,select{background:#192e40;color:inherit;border:1px solid #30465b;padding:8px 12px;border-radius:7px;cursor:pointer;font:inherit}button:hover,button.on{background:#75e0c8;color:#081720}main{display:grid;grid-template-columns:1fr 1fr;gap:12px}article,nav{background:#101f2d;border:1px solid #25384a;border-radius:12px;padding:12px;margin:10px 0}video,canvas{display:block;width:100%}canvas{cursor:crosshair;touch-action:none}#space{height:330px;cursor:grab}#charts{height:610px}input{width:100%;accent-color:#68dfc5}b{color:#68dfc5}em{font-style:normal;color:#ffba68}strong{font-variant-numeric:tabular-nums}#warn{color:#fb9b99;min-height:22px}#xyz{font-family:monospace;font-size:15px}nav{justify-content:start}#timer{margin-left:auto}footer{font-size:13px} @media(max-width:880px){main{display:block}body{padding:8px}#timer{margin:0}#space{height:300px}#charts{height:545px}}
+
+#edit{font-size:13px}.tools{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:8px 0}#events button{color:#ffb3ae;background:#32232f;border-color:#64404d}#events button:hover{border-color:salmon}#msg,#detail{color:#ffbd86}#bar{position:relative;height:10px;background:#314354;margin:12px 0 16px;cursor:pointer}#band,#needle{position:absolute;height:100%;background:#64d9be}#needle{width:2px;height:18px;top:-4px;background:white}summary{cursor:pointer;color:#a1b7c9;margin-top:8px}
+#toggle{color:#ffada7;border-color:#9c535c}#toggle:hover{background:#482631}#toggle.restore{color:#78e1c8;border-color:#78e1c8;background:#143430}#tabs button.skip{color:#ffaca6;background:#38252e}#tabs button.skip.on{outline:2px solid #fff}#tabs{display:flex;flex-wrap:wrap;gap:6px}
+
+body{max-width:none;padding:12px 16px}#report,#loading,#title{overflow-wrap:anywhere}#report{white-space:pre-wrap;margin-top:8px;color:#86dfcb}button:disabled{opacity:.45;cursor:default}
+#export{background:#285991;color:white}#out{margin-top:18px;border-top:1px solid #34495c;padding-top:14px}
+@media(min-width:1250px){
+body{display:grid;grid-template-columns:minmax(350px,23vw) minmax(0,1.13fr) minmax(0,1fr);grid-template-rows:auto auto auto 1fr auto;gap:10px;align-items:start}
+header{grid-column:1/3;grid-row:1}nav{grid-column:1;grid-row:2}#edit{grid-column:1;grid-row:3/5}
+main{display:contents}main>div{grid-column:2;grid-row:2/5;display:flex;flex-direction:column;gap:10px;min-width:0}main>div>article{width:100%}main>div>article:first-child{grid-column:2;grid-row:2/4;align-self:start}
+main>div>article:nth-child(2){grid-column:2;grid-row:4}main>article{grid-column:3;grid-row:1/5}
+article,nav{margin:0;min-width:0}#charts{height:max(535px,calc(100vh - 150px))}#space{height:clamp(245px,calc(100vh - 32vw * .375 - 255px),65vh)}
+footer{grid-column:1/-1}#tabs{max-height:86px;overflow:auto}#timer{margin-left:0}
+}
+@media(min-width:1250px){body{grid-template-rows:auto auto auto auto auto}#edit{grid-row:3/5}main>div>article:first-child{grid-row:2/4}main>div>article:nth-child(2){grid-row:4}}
+#vid{aspect-ratio:8/3;background:#080f17}
+@media(min-width:1250px){
+body{grid-template-rows:auto auto auto}
+#tools{grid-column:1;grid-row:2;display:grid;gap:10px}
+#tools nav,#tools #edit{grid-row:auto;grid-column:auto}
+main>div{grid-row:2}main>article{grid-row:1/3}
+#space{height:clamp(230px,calc(100vh - 15vw - 310px),65vh)}
+#tools p{margin:5px 0}#out{margin-top:10px;padding-top:10px}
+}
+#tabs{padding:4px}#tabs button{font-weight:600;background:#192e40;color:#c8d9e7}
+#tabs button.done{background:#123f38;border-color:#3eaa92;color:#89f3d8}
+#tabs button.skip{background:#43202a;border-color:#ac505f;color:#ffadb6}
+#tabs button.on{outline:2px solid white;outline-offset:1px}
+#tabs button.pending{background:#784309;color:#fff0c2;border-color:#ffb43e}
+#tabs button.pending::after{content:' •';color:#ffbf50;font-size:17px;line-height:0}
+#review:disabled{display:none}#legend{display:block;margin-top:6px}
+</style>
+<header><div><a style="color:#70e0cb" href="../">← Kayıt seç</a><h1 id=title></h1><small id=loading></small></div><div id=tabs></div></header>
+<section id=tools><nav><button id=play>▶ Oynat</button><button id=prev>−1</button><button id=next>+1</button><select id=speed><option value=".25">0,25×</option><option value=".5">0,5×</option><option value="1" selected>1×</option></select><button id=start>Başlangıç</button><button id=low>En düşük Z</button><strong id=timer></strong><input id=seek type=range min=0 value=0></nav>
+<article id=edit><div class=row style="margin-bottom:14px"><button id=review></button><button id=toggle></button><strong id=selection aria-live=polite></strong><small><span id=progress></span><span id=legend>○ Bekliyor　✓ Kontrol edildi　× Hariç　<span id=saveState role=status></span></span></small></div><div class=row><b>01　/　Manuel trim</b><strong id=count></strong></div>
+<div class=tools><button id=left>İlk kare · I</button><button id=right>Son kare · O</button><button id=loop>↻ Seçimi oynat</button><button id=clearcut>Sıfırla</button><button style="background:#78e1c8;color:#081720;font-weight:650" id=plan>Seçimleri kaydet</button><button id=load>Seçimleri yükle</button><button id=csv>Seçili veriler · CSV</button><span id=msg></span></div>
+<small id=notice role=status></small><br><small>Tüm bölümler birlikte kaydedilir. Video ve eğitim verisi değişmez.</small><div id=bar><div id=band></div><div id=needle></div></div>
+<div class=row><b>02　/　MuJoCo sınırları</b><strong id=cnt></strong></div><div id=events class=tools></div><div id=detail></div>
+<div id=out><b>03　/　ACT eğitim verisi</b><p>Önce seçimleri kaydet. İşaretlenen aralıklar ve iki kamera ayrı bir LeRobot v3 klasörüne yazılır. Hariç tutulan bölümler atlanır.</p>
+<button id=export>Eğitim klasörü oluştur</button><div id=report role=status></div></div>
+</article>
+</section><main><div><article><div class=row><small>XIMEA　 /　 ORTAM</small><small>C270　 /　 BİLEK</small></div>
+<video id=vid muted playsinline preload=auto></video></article>
+<article><div class=row><strong>3B FK · Robot tabanı</strong><select id=point><option value=7>D50 merkezi</option><option value=6>Hareketli çene orijini</option><option value=5>Gripper orijini</option></select></div>
+<canvas id=space></canvas><div class=row><b id=xyz></b><button id=reset>Bakışı sıfırla</button></div>
+<small>Sürükleyerek döndür · Tekerlekle yakınlaş · <b>Kat edilen yol</b> · Gri çizgi kalan yol · <span style="color:#ff939e">••• Seçim dışı yol</span> · Beyaz çizgi kol iskeleti</small></article></div>
+<article><div class=row><strong>Motorlar</strong><span><em>━ Hedef</em>　<b>━ Ölçüm</b></span></div>
+<canvas id=charts></canvas><div id=warn></div><small>Bir grafiğe tıklayarak kare seç. Pembe bantlar ilgili eklemin kalibre edilmiş açısının MuJoCo model aralığını aştığı kareleri gösterir. Veriler kırpılmadı.</small></article></main>
+<footer>Ortak zaman ekseni · Kare / 30 Hz. Kameralar kayıt indeksine göre eşleştirildi. Gripper değerleri LeRobot’un 0–100 ölçeğindedir. XYZ değerleri ölçülen eklemlerden kalibre edilmiş FK ile hesaplandı. Z = 0 robot tabanının orijinidir. D50, hareketli çeneye bağlıdır. Parmak temas noktaları bu kayıtta tanımlı değildir.</footer>
+<script>
+const data=@DATA@,source=@SOURCE@
+document.getElementById('title').textContent=source
+document.getElementById('tabs').innerHTML=data.map((_,j)=>'<button>Episode '+j+'</button>').join(' ')
+const $=id=>document.getElementById(id),v=$('vid'),off=data.map((_,j)=>data.slice(0,j).reduce((a,b)=>a+b.length,0)),buttons=[...$('tabs').children],names=['shoulder_pan','shoulder_lift','elbow_flex','wrist_flex','wrist_roll','gripper'], labels=['Omuz dönüşü','Omuz kaldırma','Dirsek','Bilek bükülmesi','Bilek dönüşü','Gripper'], mint='#68dfc5',gold='#ffba68',muted='#96acbf'
+let e=0,i=0,az=-.73,el=.52,zoom=1,playing=false
+const ep=()=>data[e],last=()=>ep().length-1
+const cfg=@CFG@,sourceCSV=@CSV@
+let looping=false,cuts=data.map(a=>[0,a.length-1])
+function angle(r,m){
+ let [a,b,l,h]=cfg[names[m]],v=a*r[0][m]+b
+ return {v,lim:v<l?l:h,d:Math.max(0,l-v,v-h)}
+}
+let excluded=data.map(()=>false), reviewed=data.map(()=>false)
+let baseline=JSON.parse(pack()).episodes
+$('review').onclick=()=>{reviewed[e]=!reviewed[e];draft();refresh()}
+$('toggle').onclick=()=>{
+ excluded[e]=!excluded[e]
+ draft();refresh();scene()
+}
+function refresh(){
+ let nKeep=excluded.filter(x=>!x).length
+ let frames=cuts.reduce((acc,[a,b],j)=>acc+(excluded[j]?0:b-a+1),0)
+ $('selection').textContent=nKeep+' / '+data.length+' bölüm seçildi · '+frames+' kare'+(nKeep?'':' · CSV için bölüm seç')
+ $('csv').disabled=!nKeep
+ $('toggle').textContent='Episode '+e+(excluded[e]?' · Geri ekle':' · Eğitimden çıkar')
+ $('toggle').classList.toggle('restore',excluded[e])
+ $('review').textContent=reviewed[e]?'Kontrolü geri al':'✓ Kontrol edildi olarak işaretle'
+ $('review').disabled=excluded[e]
+ let countDone=reviewed.filter((v,j)=>v||excluded[j]).length
+ $('progress').textContent=countDone+' / '+data.length+' değerlendirildi · '+(data.length-countDone)+' bekliyor'
+ const state=JSON.parse(pack()).episodes
+ buttons.forEach((b,j)=>{
+   let pending=JSON.stringify(state[j])!==JSON.stringify(baseline[j])
+   let status=excluded[j]?'Hariç':reviewed[j]?'Kontrol edildi':'Kontrol bekliyor'
+   b.textContent=(excluded[j]?'× ':reviewed[j]?'✓ ':'○ ')+'Episode '+j
+   b.title='Episode '+j+' · '+status+(pending?' · Kaydedilmedi':'')
+   b.setAttribute('aria-label',b.title)
+   b.classList.toggle('pending',pending)
+   b.classList.toggle('done',reviewed[j]&&!excluded[j])
+   b.classList.toggle('skip',excluded[j])
+ })
+
+ let [l,h]=cuts[e],rows=ep(),n=h-l+1
+ $('count').textContent=l+' – '+h+'  ·  '+n+' kare  ·  '+(rows.length/30).toFixed(2)+' → '+(n/30).toFixed(2)+' sn'
+ $('cnt').textContent='Sınır dışı kareler   ·   Tümü '+rows.filter(r=>r[3]).length+'   /   Seçimde '+rows.slice(l,h+1).filter(r=>r[3]).length
+ $('band').style.left=100*l/rows.length+'%';$('band').style.width=100*n/rows.length+'%'
+ $('events').replaceChildren()
+ names.forEach((name,m)=>{
+ for(let j=0;j<rows.length;j++){
+ if(!rows[j][3].includes(name))continue
+ let st=j,p=j
+ while(j+1<rows.length&&rows[j+1][3].includes(name)){j++;if(angle(rows[j],m).d>angle(rows[p],m).d)p=j}
+ let b=document.createElement('button')
+ b.textContent=labels[m]+'  ·  '+st+'–'+j+'  ·  maks. '+angle(rows[p],m).d.toFixed(2)+'°  ↗ '+p
+ b.onclick=()=>jump(p);$('events').append(b)
+ }})
+ $('msg').textContent=''
+}
+function statusView(){
+ $('needle').style.left=100*i/ep().length+'%'
+ $('loop').textContent=looping?'Ⅱ Döngüyü durdur':'↻ Seçimi oynat'
+ $('detail').textContent=names.flatMap((n,m)=>{
+ let r=ep()[i];if(!r[3].includes(n))return []
+ let {v,lim,d}=angle(r,m)
+ return [labels[m]+'  ·  Ham '+r[0][m].toFixed(2)+'°  →  Model '+v.toFixed(2)+'°  ·  Sınır '+lim.toFixed(2)+'°  ·  Aşım '+d.toFixed(2)+'°']
+ }).join(' / ')||'Bu kare model aralığında. En büyük aşımı görmek için yukarıdaki aralığa tıkla.'
+}
+function mark(k){
+ pause()
+ if(k===0?i>cuts[e][1]:i<cuts[e][0]){$('msg').textContent='İlk kare son kareyi geçemez.';statusView();return}
+ cuts[e][k]=i;reviewed[e]=true;draft();refresh();draw()
+}
+$('left').onclick=()=>mark(0);$('right').onclick=()=>mark(1)
+$('clearcut').onclick=()=>{pause();cuts[e]=[0,last()];reviewed[e]=false;draft();refresh();draw()}
+$('bar').onclick=a=>jump(Math.floor((a.clientX-$('bar').getBoundingClientRect().left)/$('bar').clientWidth*ep().length))
+$('loop').onclick=()=>{
+ if(looping){pause();draw();return}
+ jump(cuts[e][0]);if(cuts[e][0]===cuts[e][1])return
+ looping=playing=true;draw();$('play').textContent='Ⅱ Duraklat';v.play().catch(()=>{pause();draw()})
+}
+window.onkeydown=a=>{
+ if(a.ctrlKey||a.metaKey||a.altKey||a.target.tagName==='SELECT')return
+ let id=({i:'left',o:'right',arrowleft:'prev',arrowright:'next'})[a.key.toLowerCase()]
+ if(id){a.preventDefault();$(id).click()}
+}
+function save(name,body,type){
+ let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([body],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+let dirty=false,seq=0,confirmed=false,saving=false,failed=false
+function paintSave(){
+ const badge=$('saveState')
+ badge.textContent=saving?'◷ Kaydediliyor…':failed?'⚠ Kayıt başarısız':dirty?'● Kaydedilmemiş değişiklik':confirmed?'✓ Kaydedildi':'○ Yeni oturum'
+ badge.style.color=failed?'#ff939e':saving||dirty?'#ffbf50':confirmed?'#78e1c8':'#adc4d8'
+}
+paintSave()
+function note(t){$('notice').textContent=t}
+note('Tam aralıkla açıldı. Seçimler yalnızca Kaydet ile studio/trim.json dosyasına yazılır.')
+function draft(){failed=false;dirty=JSON.stringify(JSON.parse(pack()).episodes)!==JSON.stringify(baseline);paintSave();note(dirty?'Kaydedilmemiş değişiklik var.':'Bekleyen değişiklik yok.')}
+window.onbeforeunload=a=>{if(dirty){a.preventDefault();a.returnValue=true}}
+function pack(){return JSON.stringify({source,fps:30,episodes:cuts.map(([start,end],episode)=>({episode,start,end_inclusive:end,excluded:excluded[episode],reviewed:reviewed[episode]}))})}
+$('plan').onclick=async()=>{
+ let body=pack();$('load').disabled=$('plan').disabled=saving=true;paintSave()
+ try{
+ let r=await fetch('trim',{method:'POST',headers:{'Content-Type':'application/json'},body})
+ if(!r.ok)throw Error()
+ confirmed=true;baseline=JSON.parse(body).episodes;draft();refresh()
+ if(pack()===body){dirty=false;note('Seçimler kaydedildi · '+source+'/studio/trim.json')}
+ }catch{failed=true;note('Kayıt başarısız. Terminali kontrol et.')}
+ finally{$('load').disabled=$('plan').disabled=saving=false;paintSave()}
+}
+$('load').onclick=async()=>{
+ let before=pack()
+ try{
+ let r=await fetch('trim')
+ if(r.status===404)return note('Bu kayıt için henüz kesim aralığı kaydedilmedi.')
+ if(!r.ok)throw Error()
+ let o=await r.json()
+ if((dirty||before!==pack())&&!confirm('Kaydedilmemiş seçimler değiştirilsin mi?'))return
+ reviewed=o.episodes.map((x,j)=>x.reviewed??(x.start!==0||x.end_inclusive!==data[j].length-1));excluded=o.episodes.map(x=>x.excluded===true);cuts=o.episodes.map(x=>[x.start,x.end_inclusive]);baseline=JSON.parse(pack()).episodes;confirmed=true;failed=dirty=false;paintSave();refresh();jump(cuts[e][0]);note('Seçimler yüklendi.')
+ }catch{note('Yüklenemedi. Terminali kontrol et.')}
+}
+$('csv').onclick=()=>save('SO101-selected.csv',[sourceCSV[0],...cuts.flatMap(([l,h],j)=>excluded[j]?[]:sourceCSV.slice(off[j]+1+l,off[j]+2+h))].join('\n'),'text/csv')
+$('export').onclick=async()=>{
+ let show=t=>$('report').textContent=t
+ if(dirty)return show('Önce seçimleri kaydet.')
+ if(excluded.every(Boolean))return show('En az bir bölüm seç.')
+ let body=pack()
+ $('export').disabled=true;show('Videolar ve motor kayıtları hazırlanıyor…')
+ try{
+ let r=await fetch('export',{method:'POST',headers:{'Content-Type':'application/json'},body})
+ let txt=await r.text()
+ show(r.ok?'Hazır · '+txt+(body!==pack()?' · Son değişiklikler dahil değil.':''):txt)
+ }catch{show('Sunucuya ulaşılamadı. Terminali kontrol et.')}
+ finally{$('export').disabled=false}
+}
+async function preview(){
+ let k=++seq
+ $('play').disabled=$('loop').disabled=true
+ $('loading').textContent='Çift kamera önizlemesi hazırlanıyor…'
+ if(v.src)URL.revokeObjectURL(v.src)
+ v.removeAttribute('src');v.load()
+ try{
+ let r=await fetch('video/'+e);if(!r.ok)throw Error(await r.text())
+ let blob=await r.blob();if(k!==seq)return
+ v.onloadedmetadata=()=>{if(k===seq){v.currentTime=(i+.05)/30;$('play').disabled=$('loop').disabled=false;$('loading').textContent='30 Hz · İki kamera'}}
+ v.onerror=()=>{if(k===seq)$('loading').textContent='Video açılamadı.'}
+ v.src=URL.createObjectURL(blob)
+ }catch(err){if(k===seq)$('loading').textContent='Video · '+err.message}
+}
+function ctx(id){let a=$(id),d=devicePixelRatio,w=a.clientWidth,h=a.clientHeight;a.width=w*d;a.height=h*d;let c=a.getContext('2d');c.scale(d,d);c.font='12px system-ui';return [c,w,h]}
+function line(c,pts,col,l=1){c.beginPath();pts.forEach(([x,y])=>c.lineTo(x,y));c.strokeStyle=col;c.lineWidth=l;c.stroke()}
+function label(c,t,x,y,col=muted){c.fillStyle=col;c.fillText(t,x,y)}
+function plot(){let [c,w,h]=ctx('charts'),H=(h-21)/6,rows=ep(),X=j=>46+(w-55)*j/last()
+for(let m=0;m<6;m++){let vals=rows.flatMap(r=>[r[0][m],r[1][m]]),a=Math.floor(Math.min(...vals)),b=Math.ceil(Math.max(...vals)),y=m*H,Y=t=>y+H-8-(H-40)*(t-a)/(b-a||1),unit=m===5?'':'°'
+label(c,labels[m],1,y+18,'#edf4fa');[1,0].forEach((k,j)=>label(c,rows[i][k][m].toFixed(1)+unit,w-125+j*65,y+18,j?mint:gold))
+for(let t of [a,b]){label(c,t,1,Y(t)+4);line(c,[[46,Y(t)],[w-9,Y(t)]],'#2d4254')}
+c.fillStyle='#ef71872e';rows.forEach((r,j)=>{if(r[3].includes(names[m]))c.fillRect(X(j),y+27,X(1)-46+.4,H-31)})
+for(let k of [1,0])line(c,rows.map((r,j)=>[X(j),Y(r[k][m])]),k?gold:mint,1.6)
+line(c,[[X(i),y+25],[X(i),y+H-3]],'#ffffffbb')}
+let [L,R]=cuts[e];c.fillStyle='#08121fc0';c.fillRect(46,0,X(L)-46,h-21);c.fillRect(X(R),0,w-9-X(R),h-21);for(let t of [L,R])line(c,[[X(t),0],[X(t),h-21]],mint);for(let j=0;j<=last();j+=90)label(c,j/30+' s',X(j)-7,h-2)
+}
+function scene(){let [c,w,h]=ctx('space'),k=+$('point').value,sc=Math.min(w/700,h/480)*zoom,co=Math.cos(az),si=Math.sin(az)
+function P([x,y,z]){x-=177;y+=45;z-=142;return [w/2+sc*(x*co-y*si),h/2+sc*((x*si+y*co)*Math.sin(el)-z*Math.cos(el))]}
+for(let n=-300;n<=400;n+=100){if(n>=0)line(c,[[n,-300,0],[n,200,0]].map(P),'#284054');if(n<=200)line(c,[[0,n,0],[400,n,0]].map(P),'#284054')}
+;[[110,0,0],[0,110,0],[0,0,110]].forEach((u,m)=>{let t=P(u),color=['#ff9390',mint,'#81aeff'][m];line(c,[P([0,0,0]),t],color,2);label(c,'XYZ'[m],t[0]+4,t[1]-3,color)})
+let path=ep().map(r=>P(r[2][k])),arm=ep()[i][2].map(P)
+const [first,end]=cuts[e]
+function dots(points){
+ if(points.length<2)return
+ c.save()
+ c.lineCap='round'
+ c.setLineDash([0.1,7])
+ line(c,points,'#ff939e',3.2)
+ c.restore()
+}
+if(excluded[e]){
+ dots(path)
+}else{
+ dots(path.slice(0,first+1))
+ dots(path.slice(end))
+ line(c,path.slice(first,end+1),'#7795ae',2)
+ if(i>first)line(c,path.slice(first,Math.min(i,end)+1),mint,3)
+}
+line(c,arm,'#dce9f1',3)
+function dot([x,y],size,col){c.beginPath();c.arc(x,y,size,0,2*Math.PI);c.fillStyle=col;c.fill()}
+arm.forEach(p=>dot(p,4,'#96afc5'));dot(path[i],6,gold);$('xyz').textContent='XYZ  '+ep()[i][2][k].map(x=>x.toFixed(1)).join('  /  ')+' mm'
+}
+function draw(){statusView(); $('seek').value=i;$('timer').textContent='Kare '+i+' / '+last()+'　·　'+(i/30).toFixed(2)+' s';$('warn').textContent=ep()[i][3]?'Model aralığı dışında · '+ep()[i][3].replaceAll('.pos',''):'';scene();plot()}
+function pause(){looping=false;playing=false;v.pause();$('loop').textContent='↻ Seçimi oynat';$('play').textContent='▶ Oynat'}
+function jump(n){pause();i=Math.min(last(),Math.max(0,n));v.currentTime=(i+.05)/30;draw()}
+buttons.forEach((b,j)=>b.onclick=()=>{e=j;preview();refresh();buttons.forEach((a,k)=>a.classList.toggle('on',k===e));$('seek').max=last();jump(0)})
+$('play').onclick=()=>{if(playing)return pause();looping=false;if(i>=last())jump(0);playing=true;$('play').textContent='Ⅱ Duraklat';v.play().catch(()=>pause())}
+function tick(){if(playing){let n=Math.floor(v.currentTime*30+.001);if(looping&&(n>cuts[e][1]||v.ended)){v.currentTime=(cuts[e][0]+.05)/30;i=cuts[e][0];draw();v.play().catch(pause)}else if(!looping&&n>=last())jump(last());else if(n>=0&&n!==i){i=n;draw()}}requestAnimationFrame(tick)}
+$('low').onclick=()=>{let a=ep().map(r=>r[2][+$('point').value][2]);jump(a.indexOf(Math.min(...a)))}
+$('prev').onclick=()=>jump(i-1);$('next').onclick=()=>jump(i+1);$('start').onclick=()=>jump(0);$('seek').oninput=()=>jump(+$('seek').value);$('speed').onchange=()=>v.playbackRate=+$('speed').value;$('point').onchange=scene
+$('charts').onpointerdown=a=>jump(Math.round((a.offsetX-46)/($('charts').clientWidth-55)*last()))
+let s=$('space');s.onpointerdown=a=>s.setPointerCapture(a.pointerId);s.onpointermove=a=>{if(s.hasPointerCapture(a.pointerId)){az+=a.movementX*.01;el=Math.max(-1.5,Math.min(1.5,el+a.movementY*.01));scene()}}
+s.onwheel=a=>{a.preventDefault();zoom=Math.max(.4,Math.min(3,zoom*Math.exp(-a.deltaY*.001)));scene()};$('reset').onclick=()=>{az=-.73;el=.52;zoom=1;scene()}
+window.onresize=draw;buttons[0].click();tick()
+</script></html>
