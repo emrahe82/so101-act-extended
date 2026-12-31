@@ -4,9 +4,9 @@
 
 We study this question on an SO-101 arm that learns from human demonstrations. The first task is to pick up an object from a table and place it in a bin. A scene camera shows the workspace, a wrist camera captures the grasp, and six motor readings let us calculate the position of each fingertip relative to the robot base.
 
-> **Available now** · Dataset inspection, calibrated FK, camera preflight and the first calibration workflow. Only the explicit calibration teleoperation mode starts robot control. FK Validation, Data Collection, Autopilot and extended ACT training remain planned integrations.
+> **Available now** · Dataset inspection, calibrated FK, camera preflight, calibration and FK validation. Only explicit `--teleop` modes start robot control. Data Collection, Autopilot and extended ACT training remain planned integrations.
 
-[Camera setup and rates](#cameras-and-frame-rates) · [Quick start](#quick-start) · [ACT and FK](#act-and-fk) · [System architecture](#architecture) · [Experiment design](#experiment) · [Code map](#code-map)
+[Live FK results](#live-fk-results) · [Camera setup and rates](#cameras-and-frame-rates) · [Quick start](#quick-start) · [ACT and FK](#act-and-fk) · [System architecture](#architecture) · [Experiment design](#experiment) · [Code map](#code-map)
 
 ## ACT and FK
 
@@ -106,6 +106,8 @@ The color path averages the two green samples in each Bayer cell, keeps red and 
 | Integrated preflight, 10 s, 2026-12-31 | 10.28 | 10.28 | 29.94 |
 
 **The integrated run fell short of the 45 FPS scene target.** The XIMEA device reported a median frame period of 97.315 ms with zero gaps in frame IDs. The host kept pace with that stream. The wrist frame age was 14.28 ms at the median and 32.84 ms at the 95th percentile.
+
+In a subsequent 10-second run, tuning accepted 1152 Mbit/s on the first attempt. Both tuned and fixed runs measured 44.70 device FPS with zero frame ID gaps. Wrist rates were 29.83 and 30.03 Hz respectively.
 
 The earlier prototype measured the device rate during bandwidth tuning. The 10.28 FPS run used a fixed 1152 Mbit/s limit before tuning was restored. The cause of the lower rate remains open. Check the device rate before collecting demonstrations. At 10.28 FPS, a 30 Hz recorder cannot receive a new scene frame on every tick.
 
@@ -212,6 +214,53 @@ At startup, check whether the camera mount has shifted and whether FK still agre
 
 Camera alignment assumes the table markers stay fixed relative to the robot base. If a marker moves, its apparent shift can be mistaken for camera motion. The FK–Cuco difference measures agreement between two estimates. It cannot establish absolute physical accuracy on its own.
 
+#### Live FK results
+
+**Camera alignment.** The camera-only check detected all four table markers and locked after 10 stable views. The ArUco corner reprojection RMS was **0.380 px**. The subsequent teleoperation session estimated its own alignment at **0.355 px RMS**.
+
+![Four ArUco markers outlined in cyan with 10 stable views and a 0.380 px alignment RMS](docs/validation/alignment.webp)
+
+**Three still poses during teleoperation.** The green square tracks the predicted D50 center. In the enlarged 384 × 384 crop, cyan outlines show detected Cuco corners and yellow outlines show the MuJoCo FK projection. Click a pose to inspect the original screenshot.
+
+| Pose | Cuco face IDs | Position difference | Rotation difference | Cuco reprojection RMS |
+| --- | --- | ---: | ---: | ---: |
+| [A](docs/validation/pose-a.webp) | 1, 4, 6 | 5.3 mm | 2.45° | 1.45 px |
+| [B](docs/validation/pose-b.webp) | 2, 4 | 13.3 mm | 2.73° | 1.38 px |
+| [C](docs/validation/pose-c.webp) | 4, 6, 10 | 3.2 mm | 4.70° | 2.26 px |
+
+![Pose A with three visible Cuco faces and a 5.3 mm FK difference](docs/validation/pose-a.webp)
+
+Pose B has the lowest reprojection error and the largest position difference of these three examples. Reprojection measures how well the optical pose fits the image. The millimeter value measures how closely FK and the optical estimate agree on the D50 center.
+
+| B · Arm extended to the right | C · Gripper near the front of the table |
+| --- | --- |
+| ![Pose B with two visible faces and a 13.3 mm position difference](docs/validation/pose-b.webp) | ![Pose C with three visible faces and a 3.2 mm position difference](docs/validation/pose-c.webp) |
+
+At the time of screenshot C, **2,364 of 2,584 processed frames (91.5%)** had a valid paired measurement. This running counter includes motion. The three rows above are individual still frames. Use the session report for aggregate errors and the final valid-frame fraction.
+
+#### Run the optional check
+
+The default local profile lives in `local/d50_one/`. Keep calibration data out of Git. The offline replay requires the original D50 One `validation.json` and `check_roi.npz` alongside `calibration.json` and `skeleton.xml`. Live modes only require the latter two files and accept a new candidate profile via `--settings local/candidate`.
+
+```cmd
+python -m so101_act.validation --replay
+python -m so101_act.validation --align
+```
+
+Replay uses recorded Cuco corners and the stored camera pose for each observation. On the 100 reference poses, all corners fit inside the predicted 384 × 384 ROI and all 100 optical solves succeeded. FK and the re-solved optical estimates differed by 5.67 mm RMS and 1.92° RMS. These are in-sample checks. A separate RAW8 crop tests actual decoding.
+
+The camera-only check estimates the table pose from at least three common ArUco IDs in ten consecutive frames. Each frame must pass the table reprojection checks. Corners must stay within 3 px of their median. Press **Q** after lock. The reference applies only to that session.
+
+**Physical teleoperation** starts automatically when the startup alignment locks in the following mode. Confirm the leader and follower ports and existing LeRobot identities first. The viewer uses the same arm IDs as calibration. No autonomous pose sequence runs.
+
+```cmd
+python -m so101_act.validation --teleop --leader COM9 --follower COM7
+```
+
+Move the leader through representative task poses. The green box follows the projected D50 center. The enlarged crop overlays measured Cuco corners in cyan and MuJoCo FK predictions in yellow. The XYZ difference is FK minus optical in camera axes. Hold still for at least 0.35 s and press **S** to mark a pose. The viewer requires two readable faces and a reprojection RMS at or below 5 px. The 60 s startup timeout includes camera tuning and alignment.
+
+Press **Q** to end the session. Review `report.json` under `local/validation/` for all frames, still frames and marked poses separately. Frame counts refer to processed frames after follower telemetry begins. Motion and camera latency can increase the discrepancy. The decision prompt records your choice locally. It never changes calibration, starts a new run or launches another application.
+
 ### 03 · Data Collection
 
 The operator moves the leader arm. The recorder stores the commanded targets separately from the follower's measured joint positions. Continuous Cuco detection, FK computation and MuJoCo rendering stay outside the recording loop to keep it lightweight.
@@ -296,6 +345,7 @@ Our primary metric is the fraction of trials in which the robot grasps the objec
 
 | File | Purpose |
 | --- | --- |
+| [validation.py](so101_act/validation.py) | Replays measurements and compares optical and FK poses during teleoperation |
 | [cameras.py](so101_act/cameras.py) | Captures RAW8 and wrist frames, converts pixels and measures stream rates |
 | [calibration](so101_act/calibration/) | Captures D50 observations and fits marker, table and robot geometry |
 | [test_calibration.py](tests/test_calibration.py) | Checks image conversion, frame timing, camera cleanup and calibration behavior |
