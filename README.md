@@ -1,56 +1,58 @@
 # SO101 ACT Extended
 
-**Bir robot, parmak uçlarının nerede olduğunu bildiğinde nesneleri daha güvenilir kavrayabilir mi?**
+**Can a robot grasp objects more reliably if it knows where its fingertips are?**
 
-SO-101 üzerinde bu soruyu iki kamerayla ve insan gösterimlerinden öğrenen bir modelle araştırıyoruz. İlk görevimiz masadaki bir nesneyi kavrayıp hedef kaba bırakmak. Ortam kamerası çalışma alanını, bilek kamerası kavrama anını gösteriyor. Altı motorun konumundan da iki parmak ucunun robot tabanına göre konumunu hesaplıyoruz.
+We study this question on an SO-101 arm that learns from human demonstrations. The first task is to pick up an object from a table and place it in a bin. A scene camera shows the workspace, a wrist camera captures the grasp, and six motor readings let us calculate the position of each fingertip relative to the robot base.
 
-> **Bugün çalıştırılabilenler** · LeRobot veri seti denetimi ve kalibre edilmiş ileri kinematik (FK). Dört donanım uygulaması, Colab eğitim hattı ve genişletilmiş ACT modeli aşağıda hedef mimari olarak gösteriliyor. Bu sürüm motorlara komut göndermez.
+> **Available now** · LeRobot dataset checks and calibrated forward kinematics (FK). The four hardware applications, Colab training pipeline and extended ACT model below describe the planned system. This version sends no motor commands.
 
-[Hızlı başlangıç](#hizli-baslangic) · [ACT ve FK](#act-ve-fk) · [Sistem mimarisi](#mimari) · [Deney planı](#deney) · [Kod haritası](#kod)
+[Quick start](#quick-start) · [ACT and FK](#act-and-fk) · [System architecture](#architecture) · [Experiment design](#experiment) · [Code map](#code-map)
 
-<a id="act-ve-fk"></a>
-## ACT nedir, neden bu yolu seçtik?
+## ACT and FK
 
-**ACT (Action Chunking with Transformers)** insanın robotu kullanırken verdiği komutları taklit etmeyi öğrenir. Eğitim verisinde her an için kamera görüntüleri, takipçi kolun ölçülen eklem konumları ve operatörün verdiği hedefler bulunur. Model güncel gözlemden başlayarak sıradaki birkaç adımın hedeflerini birlikte tahmin eder. Bu kısa komut dizisine *action chunk* denir.
+### Why use ACT?
 
-Örneğin kavrama sırasında kol nesneye yaklaşır, parmaklar kapanır ve bilek yükselir. Bu hareketlerin zamanlaması birbirine bağlıdır. ACT'ı seçmemizin nedeni, bu sıralamayı gösterimlerden öğrenebilmesi ve aynı modelde birden fazla kamerayı kullanabilmemiz. İlk denemelerimizde kol nesneye yaklaşabiliyordu ama kavrama tutarsızdı. Bu gözlem bizi modelin el konumunu nasıl temsil ettiği sorusuna götürdü.
+**Action Chunking with Transformers (ACT)** learns to imitate an operator from recorded demonstrations. Each training example pairs camera images and measured follower joint positions with a sequence of upcoming joint targets. Given the current observation, ACT predicts several targets together. This short sequence is an *action chunk*.
 
-**Extended** kısmı burada başlıyor. Motor açılarıyla parmak uçlarının konumu arasındaki ilişkiyi robotun geometrisinden hesaplayabiliyoruz. Bu hesabı modele açıkça vermenin etkisini ölçmek istiyoruz.
+Consider a grasp. The arm approaches the object, the fingers close and the wrist lifts. Closing too early or lifting too soon can spoil an otherwise accurate approach. We chose ACT because it can learn the timing of these movements from demonstrations and use multiple camera views. In our early trials, the arm could reach the object but struggled to grasp it consistently. That led us to ask how the model represents the position of the gripper.
 
-| Girdi | Taşıdığı bilgi |
+### What does “Extended” mean?
+
+We use the geometry of the arm to convert joint readings into fingertip positions. The experiment asks whether giving ACT these coordinates explicitly helps it learn to grasp.
+
+| Input | What it tells the model |
 | --- | --- |
-| XIMEA ortam görüntüsü | Nesnenin, kolun ve hedef kabın sahnedeki ilişkisi |
-| C270 bilek görüntüsü | Parmakların arasındaki boşluk ve nesneye yakınlık |
-| Altı encoder değeri | Kolun eklem konfigürasyonu ve çene açıklığı |
-| FK ile iki uç için XYZ | Sabit ve hareketli parmak ucunun robot tabanındaki konumu |
+| XIMEA scene image | Where the object, arm and target bin are relative to one another |
+| C270 wrist image | How the fingers line up with the object at close range |
+| Six encoder readings | Joint configuration and gripper opening |
+| XYZ coordinates from FK | Locations of the fixed and moving fingertips in the robot base frame |
 
-FK aynı encoder değerlerinden türetilir. Katkısı, bilinen mekanik ilişkiyi modelin kullanabileceği koordinatlara dönüştürmesidir. İlk deneyde iki ucun altı koordinatını sinüzoidal konum kodlamasıyla altı ayrı token olarak sunmayı planlıyoruz. Bunun kavrama başarısını artırıp artırmadığı henüz ölçülmedi.
+FK derives both positions from the same encoder readings. It makes a known mechanical relationship explicit without adding another sensor. Our first experiment will encode the six coordinates as six separate tokens using sinusoidal positional encoding. We have yet to measure the effect on grasp success.
 
-**Neden robot tabanı?** Kol sabitken kamera birkaç santimetre kayarsa görüntüdeki pikseller değişir, parmakların tabana göre XYZ değerleri aynı kalır. Görsel girdiler yine kamera kaymasından etkilenebilir. Bu yüzden kamera hizasını ayrıca kontrol ediyoruz.
+**Why use the robot base frame?** If the camera shifts a few centimeters while the arm stays still, the fingertips move in the image but their base-frame coordinates stay the same. The policy still sees a different image, so we check camera alignment separately.
 
-<a id="hizli-baslangic"></a>
-## Hızlı başlangıç
+## Quick start
 
-Python 3.10 veya üstüyle proje dizininde çalıştırın. Aşağıdaki kontroller için robot bağlantısı gerekmez.
+Run these commands from the project root with Python 3.10 or later. The checks run without a robot connected.
 
 ```cmd
 python -m pip install -e ".[fk]"
 python -m unittest discover -s tests
 ```
 
-### LeRobot kaydını kontrol etme
+### Inspect a LeRobot recording
 
-Kendi kayıt ZIP'inizi `local/episode.zip` konumuna koyun veya komuttaki yolu değiştirin.
+Place a recording at `local/episode.zip` or substitute your own path.
 
 ```cmd
 python -m so101_act "local\episode.zip"
 ```
 
-Araç ZIP'i diske çıkarmadan Parquet kayıtlarını okur. Bölüm ve kare sayılarını, kare sırasını, altı eklem değeri ile altı komutun biçimini ve sonlu olduğunu kontrol eder. D50 yan kayıtları varsa durum ve komutları kare kare karşılaştırır. `d50_checked: false` yan kayıtların bulunmadığını gösterir. `video_files` MP4 sayısıdır. Görüntü içeriği ve kameraların fiziksel senkronizasyonu ayrıca sınanmalıdır.
+The tool reads Parquet data directly from the ZIP archive. It checks episode and frame counts, frame order, and whether each state and action contains six finite values. When D50 sidecar logs are present, it compares states and actions frame by frame. `d50_checked: false` means no sidecar logs were found. `video_files` counts MP4 files. Video content and physical camera synchronization require separate checks.
 
-### Kalibre edilmiş FK kullanma
+### Compute calibrated fingertip positions
 
-D50 One profilinden `calibration.json` ve `skeleton.xml` dosyalarını `local/settings/` altına koyun. Aşağıdaki fonksiyona bir gözlemdeki motor değerlerini ve iki ucun gövdeye göre ölçülmüş ofsetlerini verin.
+Copy `calibration.json` and `skeleton.xml` from a D50 One profile into `local/settings/`. Pass the motor readings from one observation and the measured fingertip offsets to the function below.
 
 ```python
 from so101_act.kinematics import RobotFK
@@ -62,175 +64,160 @@ def jaw_features(state, offsets_m):
     return points["gripper"], points["moving_jaw_so101_v1"]
 ```
 
-- `state` anahtarları profildeki motor adlarıdır. Örneğin `shoulder_pan.pos` ve `gripper.pos`. Değerleri kayıt birimlerinde verin. Birim dönüşümünü profil uygular.
-- `fk.poses(state)` iki gövdenin orijinini ve yönelimini döndürür. Gövde orijini ile temas noktası farklıdır.
-- `offsets_m` içinde `gripper` ve `moving_jaw_so101_v1` için kendi gövde eksenlerinde ölçülmüş üçer değer bulunur. Giriş ofsetleri ve çıkış konumları metre cinsindendir.
+- Use the motor names from the profile as `state` keys, such as `shoulder_pan.pos` and `gripper.pos`. Supply values in the recorded units. The profile handles conversion.
+- `fk.poses(state)` returns each body's origin and orientation. The fingertip contact point can lie some distance from that origin.
+- In `offsets_m`, provide a three-component offset for each of `gripper` and `moving_jaw_so101_v1`, measured in its own body frame. Both offsets and output positions are in meters.
 
-FK hesabındaki sanal açı düzeltmelerini motor komutu olarak kullanmayın.
+**Do not send the virtual angle corrections used by FK to the motors.**
 
-<a id="mimari"></a>
-## Hedef sistem mimarisi
+<a id="architecture"></a>
+## Planned system architecture
 
-Dört uygulama aynı kalibrasyon profilini paylaşır. Veri toplama ve otonom çalışma öncesinde doğrulama isteğe bağlıdır. Eğitim ayrı bir çevrimdışı aşamadır.
+Four applications share a calibration profile. Operators can run FK Validation before recording demonstrations or starting Autopilot. Training runs separately, offline.
 
 ```mermaid
 flowchart TD
-    C["01 · Calibration"] --> P[("Kalibrasyon profili")]
+    C["01 · Calibration"] --> P[("Calibration profile")]
     P --> V["02 · FK Validation"]
     P --> D["03 · Data Collection"]
     P --> A["04 · Autopilot"]
-    V -.->|İsteğe bağlı onay| D
-    V -.->|İsteğe bağlı onay| A
-    D --> Z[("LeRobot kayıtları ve profil kopyası")]
-    Z --> T["Colab · Trim, FK ve ACT eğitimi"]
-    T --> M[("Model ve girdi ayarları")]
+    V -.->|Optional approval| D
+    V -.->|Optional approval| A
+    D --> Z[("LeRobot recordings and profile snapshot")]
+    Z --> T["Colab · Trim, compute FK and train ACT"]
+    T --> M[("Model and input settings")]
     M --> A
 ```
 
 ### 01 · Calibration
 
-Kamera, masa ve robot geometrisini ölçer. XIMEA sabit masa etiketlerini ve hareketli çenedeki 12 yüzlü D50 gövdesini görür. D50'nin 11 yüzünde Cuco etiketi vardır. Masadaki ArUco etiketleri kameranın masaya göre konumunu, Cuco yüzleri ise D50'nin kameraya göre konumunu belirlemeye yarar.
+The XIMEA camera observes fixed ArUco markers on the table and a D50 dodecahedron mounted on the moving jaw. Eleven of its twelve faces carry Cuco markers. ArUco provides a reference for the camera pose relative to the table. Cuco provides the D50 pose relative to the camera.
 
 ```mermaid
 flowchart TD
-    X["XIMEA RAW8"] --> AR["ArUco köşeleri"]
-    X --> CU["Gri görüntü · Gamma 2,4"]
-    CU --> G["Cuco yüz geometrisi"]
-    G --> O["PnP ile optik D50 pozu"]
-    AR --> T["Kameranın masaya göre pozu"]
-    I["Kamera iç parametreleri"] --> T
+    X["XIMEA RAW8"] --> AR["ArUco corners"]
+    X --> CU["Grayscale · Gamma 2.4"]
+    CU --> G["Cuco face geometry"]
+    G --> O["Optical D50 pose via PnP"]
+    AR --> T["Camera pose relative to table"]
+    I["Camera intrinsics"] --> T
     I --> O
-    T --> W["Masa koordinatlarında D50"]
+    T --> W["D50 pose in table frame"]
     O --> W
-    E["Takipçi kol encoder değerleri"] --> F["MuJoCo FK"]
-    F --> B["17 parametreli uyum"]
+    E["Follower encoder readings"] --> F["MuJoCo FK"]
+    F --> B["Fit 17 parameters"]
     W --> B
-    B --> CV["Ayrı pozlarda doğrulama"]
-    CV --> P[("Kalibrasyon profili")]
+    B --> CV["Validate on held-out poses"]
+    CV --> P[("Calibration profile")]
 ```
 
-17 parametre, taban–masa dönüşümü için 6, hareketli çene–D50 bağlantısı için 6, dört eklemin sıfır düzeltmeleri için 4 ve gripper ölçeği için 1 parametreden oluşur. Dode yüz geometrisi kendi başına da çözülebilir. O aşamada ArUco görünürlüğü kayıt koşulu değildir.
+The fit uses 17 parameters. Six describe the base-to-table transform, six describe the moving-jaw-to-D50 mount, four correct joint zero offsets and one scales the gripper reading. The D50 face geometry can also be estimated independently. That step accepts captures even when the ArUco markers are out of view.
 
 ### 02 · FK Validation
 
-Başlangıçta kamera tutucusu kaymış mı, FK tahmini optik ölçümle hâlâ uyumlu mu diye kontrol eder. Bir önceki günün kalibrasyonunu kullanırken özellikle yararlıdır.
+At startup, check whether the camera mount has shifted and whether FK still agrees with the optical measurement. This is especially useful when reusing a calibration from an earlier session.
 
-```mermaid
-flowchart TD
-    P["Profil ve sabit masa etiketleri"] --> K{"En az 3 tutarlı ArUco var mı?"}
-    K -->|Hayır| H["Görüşü ve etiket yerleşimini kontrol et"]
-    H --> K
-    K -->|Evet| A["Oturum için kamera hizasını hesapla"]
-    A --> S["Teleoperasyonla referans pozları"]
-    S --> F["Encoder ve FK tahmini"]
-    S --> O["Dinamik ROI, Cuco ve PnP"]
-    F --> E["Aynı koordinat sisteminde karşılaştır"]
-    O --> E
-    E --> R["Konum, açı ve geçerli ölçüm oranı"]
-    R --> U{"Kullanıcı kararı"}
-    U -->|Kabul| D["Seçilen uygulamaya geç"]
-    U -->|Tekrarla| S
-    U -->|Yeniden kalibre et| C["Calibration"]
-```
+![FK validation workflow from ArUco alignment through pose comparison and operator approval](docs/fk-validation.png)
 
-ArUco hizalaması masa etiketlerinin ve robot tabanının birbirine göre sabit kaldığını varsayar. Kamera kayması ile etiketin masada yer değiştirmesi farklı sorunlardır. FK–Cuco farkı da iki tahmin arasındaki uyuşmazlıktır. Tek başına mutlak fiziksel doğruluk ölçüsü değildir.
+[Editable Mermaid source](docs/fk-validation.mmd)
+
+Camera alignment assumes the table markers stay fixed relative to the robot base. If a marker moves, its apparent shift can be mistaken for camera motion. The FK–Cuco difference measures agreement between two estimates. It cannot establish absolute physical accuracy on its own.
 
 ### 03 · Data Collection
 
-Operatör lider kolu kullanır. Takipçi kolun gerçek eklem değerleri ve operatörün hedefleri ayrı kaydedilir. Kayıt döngüsünü hafif tutmak için sürekli Cuco, FK ve MuJoCo çizimi bu aşamanın dışında kalır.
+The operator moves the leader arm. The recorder stores the commanded targets separately from the follower's measured joint positions. Continuous Cuco detection, FK computation and MuJoCo rendering stay outside the recording loop to keep it lightweight.
 
 ```mermaid
 flowchart TD
-    X["XIMEA RAW8 · 45 FPS hedefi"] --> RGB["Block RGB, başlangıç beyaz dengesi ve LUT"]
-    RGB --> ENV["Ortam · 640 × 480"]
-    W["C270 · 30 FPS hedefi"] --> WR["Bilek · 640 × 480"]
-    L["Lider kol"] --> A["Hedef eklem değerleri"]
-    A --> F["Takipçi kol"]
-    F --> Q["Ölçülen eklem değerleri"]
-    ENV --> R["LeRobot · 30 Hz kayıt"]
+    X["XIMEA RAW8 · Target 45 FPS"] --> RGB["Block RGB, initial white balance and LUT"]
+    RGB --> ENV["Scene · 640 × 480"]
+    W["C270 · Target 30 FPS"] --> WR["Wrist · 640 × 480"]
+    L["Leader arm"] --> A["Joint targets"]
+    A --> F["Follower arm"]
+    F --> Q["Measured joint positions"]
+    ENV --> R["LeRobot · Record at 30 Hz"]
     WR --> R
     Q --> R
     A --> R
-    R --> UI["Önizleme ve bölüm kontrolleri"]
-    R --> Z[("Ham veri seti")]
-    P["Zaman damgaları ve profil kopyası"] --> Z
-    Z --> V["Bütünlük kontrolü ve ZIP"]
+    R --> UI["Preview and episode controls"]
+    R --> Z[("Raw dataset")]
+    P["Timestamps and profile snapshot"] --> Z
+    Z --> V["Check integrity and export ZIP"]
 ```
 
-Her kayıtla kullanılan profilin kopyasını saklamak, aynı gösterimlerden farklı FK özellikleri üretmemizi sağlar. Başlangıçtaki hizalanma hareketini ve beklemeyi kesmeden önce trim önerileri incelenir.
+Saving a copy of the calibration profile with each recording lets us derive different FK features from the same demonstrations. Review proposed trim points before removing initial alignment movements and idle time.
 
 ### 04 · Autopilot
 
-Eğitilmiş model, iki kamera görüntüsünü ve takipçi kolun güncel durumunu kullanır. FK girdileri eğitimdeki birimler, koordinat sistemi ve token sırasıyla üretilir.
+The trained policy uses both camera views and the current follower state. FK features must use the same units, coordinate frame and token order as training.
 
 ```mermaid
 flowchart TD
-    I["Ortam ve bilek görüntüleri"] --> V["Görsel token'lar"]
-    Q["Takipçi encoder değerleri"] --> J["Eklem girdileri"]
-    Q --> F["Kalibre edilmiş FK"]
-    F --> XYZ["Sabit ve hareketli uç XYZ"]
-    XYZ --> PE["Fiziksel konum token'ları"]
+    I["Scene and wrist images"] --> V["Visual tokens"]
+    Q["Follower encoder readings"] --> J["Joint inputs"]
+    Q --> F["Calibrated FK"]
+    F --> XYZ["Fixed and moving fingertip XYZ"]
+    XYZ --> PE["Physical position tokens"]
     V --> ACT["Extended ACT"]
     J --> ACT
     PE --> ACT
-    ACT --> CH["Komut dizisi"]
-    CH --> S{"Gözlem güncel ve komut sınırlar içinde mi?"}
-    S -->|Evet| R["Takipçi kola komut"]
-    S -->|Hayır| STOP["Yürütmeyi durdur"]
-    R --> N["Yeni gözlem"]
+    ACT --> CH["Action chunk"]
+    CH --> S{"Fresh observation and command within limits?"}
+    S -->|Yes| R["Send command to follower"]
+    S -->|No| STOP["Stop execution"]
+    R --> N["Next observation"]
     N --> I
     N --> Q
 ```
 
-Bu şema bir tasarım hedefidir. Gerçek robot üzerinde çalıştırmadan önce komut sınırları, eski gözlemlerin reddi ve durdurma davranışı ayrıca doğrulanmalıdır.
+This diagram describes the intended control loop. Command limits, rejection of stale observations and stop behavior still need verification before deployment on hardware.
 
-### Çevrimdışı eğitim · Colab
+### Offline training in Colab
 
 ```mermaid
 flowchart TD
-    Z[("Ham ZIP")] --> D["Bütünlük ve zamanlama kontrolü"]
-    D --> T["Trim ve bölüm bazında eğitim/test ayrımı"]
-    T --> V["İki kamera görüntüsü"]
-    T --> Q["Ölçülen motor durumları"]
-    T --> A["Gelecek komut dizileri"]
-    Q --> FK["Ortak RobotFK"]
-    P["Kayıt anındaki profil ve uç ofsetleri"] --> FK
-    FK --> E["Tabana göre XYZ ve konum kodlaması"]
-    V --> M["ACT eğitimi"]
+    Z[("Raw ZIP")] --> D["Check integrity and timing"]
+    D --> T["Trim and split by episode"]
+    T --> V["Two camera views"]
+    T --> Q["Measured joint positions"]
+    T --> A["Future action chunks"]
+    Q --> FK["Shared RobotFK"]
+    P["Recorded profile and fingertip offsets"] --> FK
+    FK --> E["Base-frame XYZ and positional encoding"]
+    V --> M["Train ACT"]
     Q --> M
     E --> M
     A --> M
-    M --> O[("Model, normalizasyon ve özellik sırası")]
+    M --> O[("Model, normalization and feature order")]
 ```
 
-<a id="deney"></a>
-## FK katkısını nasıl sınayacağız?
+<a id="experiment"></a>
+## Measuring the contribution of FK
 
-Aynı gösterimleri ve aynı bölüm ayrımını kullanarak iki modeli karşılaştıracağız.
+We will train two models on the same demonstrations with the same episode split. All frames from a given episode stay in one split to prevent leakage between training and evaluation.
 
-| Deney | Girdiler |
+| Model | Inputs |
 | --- | --- |
-| Temel ACT | İki kamera ve motor durumları |
-| Extended ACT | Temel girdiler ve iki parmak ucunun XYZ token'ları |
+| Baseline ACT | Both camera views and motor states |
+| Extended ACT | Baseline inputs plus XYZ tokens for both fingertips |
 
-Ana ölçüt, nesnenin kavranıp hedef kabın içine bırakıldığı denemelerin oranı olacak. Yaklaşma, kavrama, taşıma ve bırakma hatalarını ayrı sayacağız. Kamera hafifçe kaydırıldığında veya nesnenin başlangıç konumu değiştiğinde başarıyı tekrar ölçeceğiz. Aynı bölümden kareler hem eğitime hem teste girmeyecek.
+Our primary metric is the fraction of trials in which the robot grasps the object and releases it inside the target bin. We will count failures separately for approach, grasp, transport and release. We will repeat the evaluation after small camera shifts and changes to the object's starting position.
 
-<a id="kod"></a>
-## Kod haritası
+## Code map
 
-| Dosya | Görevi |
+| File | Purpose |
 | --- | --- |
-| [dataset.py](so101_act/dataset.py) | ZIP, Parquet ve D50 yan kayıtlarını denetler |
-| [kinematics.py](so101_act/kinematics.py) | MuJoCo ile robot tabanında gövde ve uç konumlarını hesaplar |
-| [__main__.py](so101_act/__main__.py) | Veri seti denetimini komut satırından başlatır |
-| [test_dataset.py](tests/test_dataset.py) | Geçerli, eksik ve tekrarlı kareleri sınar |
-| [tests.yml](.github/workflows/tests.yml) | GitHub Actions üzerinde çevrimdışı testleri çalıştırır |
+| [dataset.py](so101_act/dataset.py) | Checks ZIP archives, Parquet records and D50 sidecar logs |
+| [kinematics.py](so101_act/kinematics.py) | Computes body and fingertip positions in the robot base frame using MuJoCo |
+| [`__main__.py`](so101_act/__main__.py) | Runs dataset checks from the command line |
+| [test_dataset.py](tests/test_dataset.py) | Tests valid, missing and duplicate frames |
+| [tests.yml](.github/workflows/tests.yml) | Runs offline tests on GitHub Actions |
 
-Kalibrasyonları, deney kayıtlarını ve model ağırlıklarını Git dışında tutmak için `local/` dizinini kullanın.
+Keep calibration profiles, experiment recordings and model weights in `local/` to exclude them from Git.
 
-## Kaynaklar
+## References
 
-- Zhao ve arkadaşları, [Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware](https://arxiv.org/abs/2304.13705) (2023). ACT yönteminin özgün yayını.
-- [ACT referans uygulaması](https://github.com/tonyzhaozh/act)
+- Zhao et al., [Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware](https://arxiv.org/abs/2304.13705) (2023). The original ACT paper.
+- [ACT reference implementation](https://github.com/tonyzhaozh/act)
 - [Hugging Face LeRobot](https://github.com/huggingface/lerobot)
 - [MuJoCo Menagerie · SO-101](https://github.com/google-deepmind/mujoco_menagerie/tree/main/robotstudio_so101)

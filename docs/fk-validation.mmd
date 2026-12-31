@@ -1,0 +1,15 @@
+flowchart TD
+    P["Calibration profile and fixed table markers"] --> K{"At least 3 consistent ArUco markers?"}
+    K -->|No| H["Check visibility and marker placement"]
+    H --> K
+    K -->|Yes| A["Estimate camera pose for this session"]
+    A --> S["Teleoperate to reference poses"]
+    S --> F["Estimate pose from encoders using FK"]
+    S --> O["Run Cuco and PnP in a dynamic ROI"]
+    F --> E["Compare poses in a common frame"]
+    O --> E
+    E --> R["Report position and angle differences and valid measurement rate"]
+    R --> U{"Operator decision"}
+    U -->|Accept| D["Start selected application"]
+    U -->|Repeat| S
+    U -->|Recalibrate| C["Run calibration"]
