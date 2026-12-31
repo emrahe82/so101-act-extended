@@ -412,10 +412,17 @@ def main():
     parser.add_argument("--leader", default="COM9")
     parser.add_argument("--follower", default="COM7")
     parser.add_argument("--serial")
+    from uuid import UUID
+
+    parser.add_argument("--session-id", type=UUID, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.replay:
         return replay(args.settings)
-    args.output = Path("local/validation") / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    args.output = Path("local/validation") / (
+        args.session_id.hex
+        if args.session_id
+        else datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    )
     args.output.mkdir(parents=True)
     print("Session:", args.output, flush=True)
     if args.align:

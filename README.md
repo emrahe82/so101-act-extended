@@ -4,9 +4,9 @@
 
 We study this question on an SO-101 arm that learns from human demonstrations. The first task is to pick up an object from a table and place it in a bin. A scene camera shows the workspace, a wrist camera captures the grasp, and six motor readings let us calculate the position of each fingertip relative to the robot base.
 
-> **Available now** · Dataset inspection, calibrated FK, camera preflight, calibration and FK validation. Only explicit `--teleop` modes start robot control. Data Collection, Autopilot and extended ACT training remain planned integrations.
+> **Available now** · Dataset inspection, calibrated FK, camera preflight, calibration, FK validation and an experimental LeRobot recorder. Physical teleoperation runs in `--teleop` or `--record` modes. Autopilot and extended ACT training remain planned integrations.
 
-[Live FK results](#live-fk-results) · [Camera setup and rates](#cameras-and-frame-rates) · [Quick start](#quick-start) · [ACT and FK](#act-and-fk) · [System architecture](#architecture) · [Experiment design](#experiment) · [Code map](#code-map)
+[Watch the three demonstrations](#three-pick-and-place-demonstrations) · [Live FK results](#live-fk-results) · [Camera setup and rates](#cameras-and-frame-rates) · [Quick start](#quick-start) · [ACT and FK](#act-and-fk) · [System architecture](#architecture) · [Experiment design](#experiment) · [Code map](#code-map)
 
 ## ACT and FK
 
@@ -95,7 +95,7 @@ flowchart TD
     J --> P
 ```
 
-The color path averages the two green samples in each Bayer cell, keeps red and blue, then resizes the 1024 × 768 image. The default lookup table uses unit RGB gains, brightness 0.90 and gamma 1.55. Automatic white balance is still planned. RGB gains do not affect the Cuco grayscale lookup table.
+The color path averages the two green samples in each Bayer cell, keeps red and blue, then resizes the 1024 × 768 image. The default lookup table uses unit RGB gains, brightness 0.90 and gamma 1.55. The recorder estimates RGB gains from the startup preview and locks them for the session. RGB gains do not affect the Cuco grayscale lookup table.
 
 ### What we measured
 
@@ -113,7 +113,7 @@ The earlier prototype measured the device rate during bandwidth tuning. The 10.2
 
 In a separate prototype run, Cuco processed about 45 frames per second while the viewer refreshed at about 14 Hz. Full-frame calibration runs a different workload.
 
-The planned recorder samples at 30 Hz. A faster scene stream allows newer frames to be selected at each recording tick. Host timestamps do not establish exposure synchronization. The wrist reader keeps only its latest frame. The reported wrist age measures time since the host read completed and excludes sensor and driver latency.
+The recorder targets 30 Hz. A faster scene stream allows newer frames to be selected at each recording tick. Host timestamps do not establish exposure synchronization. The wrist reader keeps only its latest frame. The reported wrist age measures time since the host read completed and excludes sensor and driver latency.
 
 ### Camera checks and calibration
 
@@ -285,6 +285,64 @@ flowchart TD
 
 Saving a copy of the calibration profile with each recording lets us derive different FK features from the same demonstrations. Review proposed trim points before removing initial alignment movements and idle time.
 
+#### Three pick-and-place demonstrations
+
+[**Watch all three episodes with side-by-side camera views** · MP4 · 51.1 s](docs/collection/SO101-3-Episode.mp4?raw=true)
+
+The operator used the leader arm to pick up a tube and place it in a clear bin. The left view shows the approach and transport across the table. The wrist view on the right shows the fingers closing around the tube. The video pairs the two views by dataset frame index and includes the initial pauses.
+
+**Before recording** · With the motors off, the preview showed 44.70 FPS from the XIMEA and 29.9 FPS from the C270. The operator checked framing and white balance before pressing Enter.
+
+![Camera preview with the tube and clear bin on the left and the open gripper on the right](docs/collection/preflight.webp)
+
+**During recording** · The preview below shows frame 264 of the first episode. Click the image to open the full recording. The live display counts episodes from 1, while the dataset and video start at 0.
+
+[![First demonstration with the gripper around the tube, seen from the scene and wrist cameras](docs/collection/recording.webp)](docs/collection/SO101-3-Episode.mp4?raw=true)
+
+| Episode ID | Video start | Frames | Motor rate | Scene repeats | Wrist repeats |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0 | 00:00.00 | 554 | 29.97 Hz | 0 | 6 |
+| 1 | 00:18.47 | 505 | 29.98 Hz | 0 | 15 |
+| 2 | 00:35.30 | 474 | 29.98 Hz | 0 | 3 |
+
+Both 640 × 480 H.264 streams decoded to **1,533 frames each** at 30 FPS. All 1,533 state and action pairs matched the corresponding timestamp logs. A repeat means the recorder reused the previous camera frame at the next tick. This happened 24 times for the wrist camera and never for the scene camera. The checks verify frame counts and record consistency. They do not measure exposure synchronization.
+
+#### Record a demonstration
+
+Use the Windows LeRobot environment with the existing XIMEA driver, C270 and SO-101 configuration. The adapter expects the LeRobot recorder with streaming H.264 support and the six standard SO-101 joint names. The default profile is `local/d50_one`. Run this camera-only preflight first.
+
+```cmd
+python -m so101_act.collect --preflight --wrist 0
+```
+
+Check the scene and wrist views and press **Q** to exit. The scene reader verifies 40–50 FPS after tuning. The preview estimates RGB gains from unsaturated pixels. Use `--no-awb` for unit gains. The recorder waits for fresh frames and a wrist rate of at least 25 Hz.
+
+Choose one of the following recording commands. Check the ports first. Defaults are COM9 for the leader and COM7 for the follower.
+
+**Direct recording** opens the dual-camera preview. Press **Enter** when ready to start physical teleoperation and recording. **Q** cancels before startup.
+
+```cmd
+python -m so101_act.collect --record --episodes 1 --wrist 0
+```
+
+**Optional FK validation** starts physical teleoperation as soon as the ArUco alignment locks, before the recording preview. Mark at least one still pose with **S** and end validation with **Q**. At the terminal, **A** accepts the report and opens the recording preview, **R** repeats validation, and any other response cancels recording. Press **Enter** in the ready preview to begin recording. The camera reopens between stages. Leave the mount and table markers in place.
+
+```cmd
+python -m so101_act.collect --record --validate --episodes 1 --wrist 0
+```
+
+| During recording | Action |
+| --- | --- |
+| N / Right | Finish the recording or reset phase early |
+| R / Left | Request a retry of the unsaved episode. Reset the scene manually |
+| Q / Escape | Stop LeRobot. It may save the partial episode |
+
+Closing the recording preview only hides the window. Use the stop key to end the session. Defaults are 20 seconds per episode and 15 seconds for reset. Override them with `--duration` and `--reset`. Each run creates a new folder under `local/datasets/` without Hub uploads.
+
+The adapter reads follower positions during the native motor read. It saves the two latest RGB frames, timestamps and actions, and checks the recorded state against the motor read. Per-episode summaries report observed motor rate and repeated camera frames. The recorder copies the profile and any accepted FK report into `d50/settings/`. No live FK, Cuco or trimming runs during recording.
+
+After shutdown, the exporter decodes both videos, checks frame counts and dimensions, and compares Parquet states and actions with the timestamp logs. It publishes the local ZIP only after validation. To retry export from an existing folder, use `python -m so101_act.collect --pack "local/datasets/SESSION"` with the actual session path.
+
 ### 04 · Autopilot
 
 The trained policy uses both camera views and the current follower state. FK features must use the same units, coordinate frame and token order as training.
@@ -345,6 +403,7 @@ Our primary metric is the fraction of trials in which the robot grasps the objec
 
 | File | Purpose |
 | --- | --- |
+| [collect.py](so101_act/collect.py) | Records demonstrations with optional FK validation and verifies the local ZIP |
 | [validation.py](so101_act/validation.py) | Replays measurements and compares optical and FK poses during teleoperation |
 | [cameras.py](so101_act/cameras.py) | Captures RAW8 and wrist frames, converts pixels and measures stream rates |
 | [calibration](so101_act/calibration/) | Captures D50 observations and fits marker, table and robot geometry |
