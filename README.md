@@ -4,9 +4,9 @@
 
 We study this question on an SO-101 arm that learns from human demonstrations. The first task is to pick up an object from a table and place it in a bin. A scene camera shows the workspace, a wrist camera captures the grasp, and six motor readings let us calculate the position of each fingertip relative to the robot base.
 
-> **Available now** · LeRobot dataset checks and calibrated forward kinematics (FK). The four hardware applications, Colab training pipeline and extended ACT model below describe the planned system. This version sends no motor commands.
+> **Available now** · Dataset inspection, calibrated FK, camera preflight and the first calibration workflow. Only the explicit calibration teleoperation mode starts robot control. FK Validation, Data Collection, Autopilot and extended ACT training remain planned integrations.
 
-[Quick start](#quick-start) · [ACT and FK](#act-and-fk) · [System architecture](#architecture) · [Experiment design](#experiment) · [Code map](#code-map)
+[Camera setup and rates](#cameras-and-frame-rates) · [Quick start](#quick-start) · [ACT and FK](#act-and-fk) · [System architecture](#architecture) · [Experiment design](#experiment) · [Code map](#code-map)
 
 ## ACT and FK
 
@@ -69,6 +69,91 @@ def jaw_features(state, offsets_m):
 - In `offsets_m`, provide a three-component offset for each of `gripper` and `moving_jaw_so101_v1`, measured in its own body frame. Both offsets and output positions are in meters.
 
 **Do not send the virtual angle corrections used by FK to the motors.**
+
+## Cameras and frame rates
+
+The scene and wrist cameras run on separate clocks. The scene camera supplies the same RAW8 format to two processing paths. Calibration keeps full pixel coordinates for marker detection. The policy input path reduces the image to 640 × 480 RGB. The wrist camera looks directly at the grasp and runs in its own DirectShow reader thread on Windows.
+
+| Camera | Input to the host | Rate and role |
+| --- | --- | --- |
+| XIMEA MC031CG-SY-UB | xiAPI over USB, 2048 × 1536 BGGR Bayer RAW8, one byte per pixel | Target about 45 FPS for the scene and optical measurements |
+| Logitech C270 | OpenCV DirectShow, 640 × 480 BGR after decoding | Request 30 FPS for the wrist view |
+
+The XIMEA uses a hardware crop at (8, 4) on a 2064 × 1544 sensor. The driver requests 10 ms exposure, gain 10, a 1152 Mbit/s bandwidth limit and recent-frame delivery. It reads the frame ID and camera timestamp and records host arrival time separately. The crop, Bayer pattern and intrinsics belong to this setup. Check them before switching cameras or changing the lens.
+
+```mermaid
+flowchart TD
+    X["XIMEA RAW8"] --> G["Full-resolution grayscale"]
+    G --> A["ArUco table corners"]
+    G --> L["Brightness 0.90 and gamma 2.40"]
+    L --> C["Cuco face corners and D50 pose"]
+    X --> B["Combine each 2 × 2 Bayer cell"]
+    B --> R["Resize and apply RGB lookup table"]
+    W["C270 DirectShow"] --> H["Latest BGR frame"]
+    H --> J["Convert BGR to RGB"]
+    R --> P["Dual-camera preflight"]
+    J --> P
+```
+
+The color path averages the two green samples in each Bayer cell, keeps red and blue, then resizes the 1024 × 768 image. The default lookup table uses unit RGB gains, brightness 0.90 and gamma 1.55. Automatic white balance is still planned. RGB gains do not affect the Cuco grayscale lookup table.
+
+### What we measured
+
+| Dual-camera run | XIMEA device FPS | Scene host Hz | Wrist host Hz |
+| --- | ---: | ---: | ---: |
+| Earlier prototype, first run | 44.70 | 44.33 | 29.88 |
+| Earlier prototype, second run | 44.70 | 41.19 | 30.00 |
+| Integrated preflight, 10 s, 2026-12-31 | 10.28 | 10.28 | 29.94 |
+
+**The integrated run fell short of the 45 FPS scene target.** The XIMEA device reported a median frame period of 97.315 ms with zero gaps in frame IDs. The host kept pace with that stream. The wrist frame age was 14.28 ms at the median and 32.84 ms at the 95th percentile.
+
+The earlier prototype measured the device rate during bandwidth tuning. The integrated driver requests a fixed 1152 Mbit/s limit. The cause of the lower rate remains open. Check the device rate before collecting demonstrations. At 10.28 FPS, a 30 Hz recorder cannot receive a new scene frame on every tick.
+
+In a separate prototype run, Cuco processed about 45 frames per second while the viewer refreshed at about 14 Hz. Full-frame calibration runs a different workload.
+
+The planned recorder samples at 30 Hz. A faster scene stream allows newer frames to be selected at each recording tick. Host timestamps do not establish exposure synchronization. The wrist reader keeps only its latest frame. The reported wrist age measures time since the host read completed and excludes sensor and driver latency.
+
+### Camera checks and calibration
+
+For a fresh Python environment, install the calibration dependencies with `python -m pip install -e ".[calibration]"`. In an existing LeRobot environment with NumPy, PyArrow, SciPy, MuJoCo and GUI-enabled OpenCV with ArUco already installed, use `python -m pip install -e . --no-deps` to preserve those versions. Live XIMEA access also requires the vendor driver and Python xiAPI bindings.
+
+```cmd
+python -m so101_act.calibration --self-test
+python -m so101_act.cameras --wrist 0 --seconds 10
+python -m so101_act.calibration --preview
+```
+
+The self-test runs offline. The second command checks both streams and reports device FPS, frame ID gaps, host rates and wrist age percentiles. The third opens the XIMEA marker preview. Press **Q** to close it. None of these commands starts teleoperation. Both live commands accept `--serial` to select a specific XIMEA device.
+
+### D50 Studio camera preview
+
+![D50 Studio showing four ArUco table markers in cyan and two visible Cuco faces on the moving jaw in green](docs/d50-camera-preview.webp)
+
+The preview detected all four table markers and Cuco faces 1 and 4 in this frame. Cyan outlines in the sidebar identify the faces currently visible. The counters track **saved observations**. Preview mode saves no poses, so all eleven rows still show 0/3 and the coverage warning is expected.
+
+The Windows run passed all 10 offline tests and the calibration self-test. The self-test deliberately creates a face with only two observations to exercise the warning. Neither check changes the active calibration.
+
+### Capture a new session
+
+**Capture a new calibration only when needed.** The following command starts physical LeRobot teleoperation. It uses the existing LeRobot IDs `leader_arm_red` and `follower_arm_gray`. Check the arm identities and ports before starting.
+
+```cmd
+python -m so101_act.calibration --teleop --leader COM9 --follower COM7
+```
+
+Every run starts at zero in a new folder under `local/sessions/`. Hold the arm still and press **S** when ready. Press **Q** to finish. Red rows show faces below three observations. Those faces retain nominal CAD geometry. Amber indicates 3–9 observations. ArUco visibility does not block D50 capture. The session folder holds the RAW8 arrays, shot records and Turkish HTML report. The ZIP includes measurements and fit results but omits raw arrays.
+
+### Fit a candidate profile offline
+
+Use a completed session ZIP containing `candidate.json` and a compatible local SO-101 MuJoCo skeleton. Substitute the actual input paths and choose a new output folder.
+
+```cmd
+python -m so101_act.calibration.solve "local/sessions/SESSION.zip" "local/settings/skeleton.xml" "local/candidate"
+```
+
+The solver estimates the layout of four 50 mm ArUco markers (DICT_4X4_50, IDs 0–3) with ID 0 as the origin. All four must appear across the selected views. The robot fit needs at least 12 paired poses with at least three markers each, encoder age within 120 ms, table reprojection RMS below 1.5 px and maximum corner error below 4 px. Include varied arm orientations. The mapping assumes five joint readings in degrees and a 0–100 gripper reading mapped to −10° through 100° before scale correction.
+
+Review `D50_jaw_results.json` for range flags and four-fold FK errors before selecting the candidate. Table and D50 geometry stay fixed across folds. These errors measure agreement with optical estimates. The solver writes `calibration.json` and `skeleton.xml` to the new folder for `RobotFK`. Existing profiles stay untouched.
 
 <a id="architecture"></a>
 ## Planned system architecture
@@ -207,6 +292,9 @@ Our primary metric is the fraction of trials in which the robot grasps the objec
 
 | File | Purpose |
 | --- | --- |
+| [cameras.py](so101_act/cameras.py) | Captures RAW8 and wrist frames, converts pixels and measures stream rates |
+| [calibration](so101_act/calibration/) | Captures D50 observations and fits marker, table and robot geometry |
+| [test_calibration.py](tests/test_calibration.py) | Checks image conversion, frame timing, camera cleanup and calibration behavior |
 | [dataset.py](so101_act/dataset.py) | Checks ZIP archives, Parquet records and D50 sidecar logs |
 | [kinematics.py](so101_act/kinematics.py) | Computes body and fingertip positions in the robot base frame using MuJoCo |
 | [`__main__.py`](so101_act/__main__.py) | Runs dataset checks from the command line |
