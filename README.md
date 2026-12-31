@@ -4,9 +4,15 @@
 
 We study this question on an SO-101 arm that learns from human demonstrations. The first task is to pick up an object from a table and place it in a bin. A scene camera shows the workspace, a wrist camera captures the grasp, and six motor readings let us calculate the position of each fingertip relative to the robot base.
 
+https://github.com/user-attachments/assets/bb79fd2b-d665-4c0d-9519-a5b7c8a8f5be
+
+*Three teleoperated pick-and-place demonstrations · Scene camera on the left, wrist camera on the right · 51.1 s*
+
+[Open the MP4 directly](docs/collection/SO101-3-Episode.mp4?raw=true) · [View recording metrics](#three-pick-and-place-demonstrations)
+
 > **Available now** · Dataset inspection, calibrated FK, camera preflight, calibration, FK validation and an experimental LeRobot recorder. Physical teleoperation runs in `--teleop` or `--record` modes. Autopilot and extended ACT training remain planned integrations.
 
-[Watch the three demonstrations](#three-pick-and-place-demonstrations) · [Live FK results](#live-fk-results) · [Camera setup and rates](#cameras-and-frame-rates) · [Quick start](#quick-start) · [ACT and FK](#act-and-fk) · [System architecture](#architecture) · [Experiment design](#experiment) · [Code map](#code-map)
+[Live FK results](#live-fk-results) · [Camera setup and rates](#cameras-and-frame-rates) · [Quick start](#quick-start) · [ACT and FK](#act-and-fk) · [System architecture](#architecture) · [Experiment design](#experiment) · [Code map](#code-map)
 
 ## ACT and FK
 
