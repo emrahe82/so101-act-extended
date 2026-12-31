@@ -44,7 +44,7 @@ class CalibrationTests(unittest.TestCase):
         raw = np.zeros((1536, 2048), np.uint8)
         im.get_image_data_numpy.return_value = raw
         with patch.dict(sys.modules, {"ximea": x}):
-            stream = capture()
+            stream = capture(auto_tune=False)
             i, t, _, frame = next(stream)
             raw.fill(50)
             self.assertEqual((i, t, frame.max()), (10, 2000030, 0))
@@ -94,3 +94,49 @@ class CalibrationTests(unittest.TestCase):
         self.assertEqual(decision(True, True, row, []), "READY")
         self.assertIn("similar", decision(True, True, row, [row]))
         self.assertEqual(decode(np.zeros((384, 384), np.uint8))[2], {})
+
+    def test_tune(self):
+        from so101_act.cameras import tune
+
+        cam = MagicMock()
+        cam.get_limit_bandwidth.side_effect = [1152, 1344, 1152]
+        im = MagicMock()
+
+        def read(img, timeout):
+            n = cam.get_image.call_count - 1
+            img.nframe = n % 50
+            img.tsSec = 0
+            img.tsUSec = img.nframe * [97315, 19100, 22372][n // 50]
+
+        cam.get_image.side_effect = read
+        result = tune(cam, im)
+        self.assertEqual(result["attempt"], 3)
+        self.assertEqual(result["actual_mbps"], 1152)
+        self.assertAlmostEqual(result["device_fps"], 44.699, places=3)
+        self.assertEqual(cam.stop_acquisition.call_count, 3)
+        self.assertEqual(cam.set_limit_bandwidth.call_args_list[1].args, (1350,))
+
+    def test_tune_failure_cleanup(self):
+        from so101_act.cameras import capture
+
+        x = MagicMock()
+        cam = x.xiapi.Camera.return_value
+        cam.get_limit_bandwidth.side_effect = [800, 1152, 1344, 1344]
+        for k, v in zip(("width", "height", "offsetX", "offsetY"), (2048, 1536, 8, 4)):
+            getattr(cam, "get_" + k).return_value = v
+
+        def read(img, timeout):
+            img.nframe = cam.get_image.call_count
+            img.tsSec = 0
+            img.tsUSec = img.nframe * 97315
+
+        cam.get_image.side_effect = read
+        with (
+            patch.dict(sys.modules, {"ximea": x}),
+            self.assertRaisesRegex(RuntimeError, "40-50"),
+        ):
+            next(capture())
+        cam.disable_auto_bandwidth_calculation.assert_called_once()
+        cam.set_limit_bandwidth.assert_called_with(800)
+        self.assertEqual(cam.stop_acquisition.call_count, 3)
+        cam.close_device.assert_called_once()

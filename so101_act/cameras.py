@@ -125,7 +125,39 @@ def color_lut(gains, gamma, brightness):
     ).astype(np.uint8)
 
 
-def capture(serial=None):
+def tune(cam, img):
+    """Measure device timestamps before each session. Always stop trial streams."""
+    limit = 1152
+    for attempt in range(1, 4):
+        cam.set_limit_bandwidth_mode("XI_ON")
+        cam.set_limit_bandwidth(limit)
+        actual = int(cam.get_limit_bandwidth())
+        rows = []
+        cam.start_acquisition()
+        try:
+            for i in range(50):
+                cam.get_image(img, timeout=2000)
+                if i >= 5:
+                    rows.append(stamp(img))
+        finally:
+            cam.stop_acquisition()
+        report = dict(
+            attempt=attempt,
+            requested_mbps=limit,
+            actual_mbps=actual,
+            **device_rate(rows),
+        )
+        print("Tune", json.dumps(report), flush=True)
+        fps = report["device_fps"]
+        if 40 <= fps <= 50:
+            return report
+        limit = max(1010, min(1350, round(actual * 45 / fps)))
+    raise RuntimeError(
+        "XIMEA did not reach 40-50 FPS in three trials. Check Tune output."
+    )
+
+
+def capture(serial=None, *, auto_tune=True):
     """Yield frame ID, device microseconds, host arrival seconds and owned RAW8."""
     from ximea import xiapi
 
@@ -139,9 +171,12 @@ def capture(serial=None):
         setup(cam)
         bw, mode = cam.get_limit_bandwidth(), cam.get_limit_bandwidth_mode()
         try:
-            cam.set_limit_bandwidth_mode("XI_ON")
-            cam.set_limit_bandwidth(1152)
             img = xiapi.Image()
+            if auto_tune:
+                tune(cam, img)
+            else:
+                cam.set_limit_bandwidth_mode("XI_ON")
+                cam.set_limit_bandwidth(1152)
             cam.start_acquisition()
             try:
                 while True:
@@ -160,7 +195,7 @@ def capture(serial=None):
         cam.close_device()
 
 
-def preflight(index, serial, seconds):
+def preflight(index, serial, seconds, *, auto_tune=True):
     wrist = Wrist(index)
     wrist.start()
     try:
@@ -170,7 +205,7 @@ def preflight(index, serial, seconds):
         wrist.check()
         rows = []
         ages = []
-        with closing(capture(serial)) as stream:
+        with closing(capture(serial, auto_tune=auto_tune)) as stream:
             for frame, us, arrival, raw in stream:
                 scene_rgb(raw)
                 t, bgr = wrist.check()
@@ -183,8 +218,10 @@ def preflight(index, serial, seconds):
                 if arrival - start >= seconds:
                     break
             elapsed = arrival - start
+            measured = device_rate(rows)
             return dict(
-                device_rate(rows),
+                measured,
+                device_rate_in_range=40 <= measured["device_fps"] <= 50,
                 scene_host_hz=(len(rows) - 1) / elapsed,
                 wrist_host_hz=(wrist.count - initial) / elapsed,
                 wrist_age_ms=stats(ages),
@@ -201,7 +238,17 @@ if __name__ == "__main__":
     parser.add_argument("--wrist", type=int, default=0)
     parser.add_argument("--serial")
     parser.add_argument("--seconds", type=int, default=10)
+    parser.add_argument(
+        "--fixed",
+        action="store_true",
+        help="Compare against the original fixed 1152 Mbit/s setting",
+    )
     args = parser.parse_args()
     if args.seconds < 1:
         parser.error("Use at least one second")
-    print(json.dumps(preflight(args.wrist, args.serial, args.seconds), indent=2))
+    print(
+        json.dumps(
+            preflight(args.wrist, args.serial, args.seconds, auto_tune=not args.fixed),
+            indent=2,
+        )
+    )

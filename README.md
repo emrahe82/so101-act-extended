@@ -79,7 +79,7 @@ The scene and wrist cameras run on separate clocks. The scene camera supplies th
 | XIMEA MC031CG-SY-UB | xiAPI over USB, 2048 × 1536 BGGR Bayer RAW8, one byte per pixel | Target about 45 FPS for the scene and optical measurements |
 | Logitech C270 | OpenCV DirectShow, 640 × 480 BGR after decoding | Request 30 FPS for the wrist view |
 
-The XIMEA uses a hardware crop at (8, 4) on a 2064 × 1544 sensor. The driver requests 10 ms exposure, gain 10, a 1152 Mbit/s bandwidth limit and recent-frame delivery. It reads the frame ID and camera timestamp and records host arrival time separately. The crop, Bayer pattern and intrinsics belong to this setup. Check them before switching cameras or changing the lens.
+The XIMEA uses a hardware crop at (8, 4) on a 2064 × 1544 sensor. The driver requests 10 ms exposure, gain 10, an initial 1152 Mbit/s bandwidth limit and recent-frame delivery. It reads the frame ID and camera timestamp and records host arrival time separately. The crop, Bayer pattern and intrinsics belong to this setup. Check them before switching cameras or changing the lens.
 
 ```mermaid
 flowchart TD
@@ -107,7 +107,7 @@ The color path averages the two green samples in each Bayer cell, keeps red and 
 
 **The integrated run fell short of the 45 FPS scene target.** The XIMEA device reported a median frame period of 97.315 ms with zero gaps in frame IDs. The host kept pace with that stream. The wrist frame age was 14.28 ms at the median and 32.84 ms at the 95th percentile.
 
-The earlier prototype measured the device rate during bandwidth tuning. The integrated driver requests a fixed 1152 Mbit/s limit. The cause of the lower rate remains open. Check the device rate before collecting demonstrations. At 10.28 FPS, a 30 Hz recorder cannot receive a new scene frame on every tick.
+The earlier prototype measured the device rate during bandwidth tuning. The 10.28 FPS run used a fixed 1152 Mbit/s limit before tuning was restored. The cause of the lower rate remains open. Check the device rate before collecting demonstrations. At 10.28 FPS, a 30 Hz recorder cannot receive a new scene frame on every tick.
 
 In a separate prototype run, Cuco processed about 45 frames per second while the viewer refreshed at about 14 Hz. Full-frame calibration runs a different workload.
 
@@ -122,6 +122,10 @@ python -m so101_act.calibration --self-test
 python -m so101_act.cameras --wrist 0 --seconds 10
 python -m so101_act.calibration --preview
 ```
+
+The driver disables xiAPI automatic bandwidth calculation (ABC) before opening the camera. The application measures 50 RAW8 frames per trial, skips the first five and adjusts the bandwidth limit toward 45 FPS (1010–1350 Mbit/s). Each trial prints requested and actual limits, frame ID gaps and timing. Acquisition restarts after each trial. If none of three trials reaches 40–50 FPS, startup stops. This applies to preview and calibration too.
+
+The timed preflight starts after tuning. Check `device_rate_in_range` again after the restart. For a camera-only comparison, append `--fixed` to the dual-camera command to bypass tuning and request 1152 Mbit/s. ABC stays disabled in both modes.
 
 The self-test runs offline. The second command checks both streams and reports device FPS, frame ID gaps, host rates and wrist age percentiles. The third opens the XIMEA marker preview. Press **Q** to close it. None of these commands starts teleoperation. Both live commands accept `--serial` to select a specific XIMEA device.
 
