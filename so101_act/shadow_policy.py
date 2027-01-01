@@ -1,5 +1,6 @@
 """Offline ACT worker. Input: RGB and encoder samples. Output: display geometry only."""
 
+import json
 import os
 from pathlib import Path
 from time import perf_counter as clock
@@ -62,15 +63,31 @@ class Model:
             or cfg.chunk_size != 100
             or cfg.n_obs_steps != 1
         ):
-            raise ValueError("Expected SO101 vanilla ACT / two RGB views / 100 steps")
-        self.model = ACTPolicy.from_pretrained(folder, config=cfg).to(device).eval()
+            raise ValueError("Expected SO101 ACT / two RGB views / 100 steps")
+        from safetensors.torch import load_file
+
+        self.model = ACTPolicy(cfg)
+        profile = folder / "fk_profile.json"
+        self.label = "Vanilla"
+        if profile.exists():
+            from .shadow_fk import attach
+
+            data = json.loads(profile.read_text(encoding="utf8"))
+            if tuple(data["names"]) != NAMES or data["variant"] not in ("B", "C"):
+                raise ValueError("Wrong FK variant or motor order")
+            attach(self.model.model, data)
+            self.label = "FK " + data["variant"]
+        self.model.load_state_dict(load_file(folder / "model.safetensors"), strict=True)
+        self.model.to(device).eval()
+        self.order = [list(cfg.image_features).index(k) for k in CAMS]
+        self.stats = {}
         self.pre, self.post = make_pre_post_processors(
             cfg,
             pretrained_path=folder,
             preprocessor_overrides={"device_processor": {"device": device}},
         )
 
-    def predict(self, q, env, wrist):
+    def predict(self, q, env, wrist, selection=None):
         import torch
 
         with torch.inference_mode():
@@ -89,11 +106,57 @@ class Model:
                     .float()
                     / 255
                 )
-            return (
-                self.post(self.model.predict_action_chunk(self.pre(obs)))[0]
-                .cpu()
-                .numpy()
+            inputs = self.pre(obs)
+            handles, captured = [], []
+
+            def request(module, args, kwargs):
+                return args, dict(kwargs, need_weights=True, average_attn_weights=False)
+
+            def collect(module, args, output):
+                captured.append(output[1])
+
+            try:
+                if selection is not None:
+                    layer = self.model.model.decoder.layers[-1].multihead_attn
+                    handles.append(
+                        layer.register_forward_pre_hook(request, with_kwargs=True)
+                    )
+                    handles.append(layer.register_forward_hook(collect))
+                before = clock()
+                actions = (
+                    self.post(self.model.predict_action_chunk(inputs))[0].cpu().numpy()
+                )
+            finally:
+                for h in handles:
+                    h.remove()
+            finish = clock()
+            self.stats = dict(
+                label=self.label,
+                infer=(finish - before) * 1000,
+                mb=torch.cuda.memory_allocated() / 2**20
+                if self.device == "cuda"
+                else None,
             )
+            if selection is not None:
+                head, query = selection
+                a = captured[0][0]
+                total = 602 if self.label == "Vanilla" else 623
+                if tuple(a.shape) != (8, 100, total):
+                    raise ValueError(f"Unexpected attention dimensions {a.shape}")
+                a = a.mean(0) if head < 0 else a[head]
+                w = (a.mean(0) if query < 0 else a[query]).float().cpu().numpy()
+                if not np.isfinite(w).all() or abs(w.sum() - 1) > 0.001:
+                    raise ValueError("Invalid attention weights")
+                maps = w[2:602].reshape(2, 15, 20)[self.order]
+                self.stats.update(
+                    selection=selection,
+                    maps=maps * total,
+                    shares=np.array([*maps.sum((1, 2)), w[1], w[602:].sum(), w[0]])
+                    * 100,
+                    total=total,
+                    reduce=(clock() - finish) * 1000,
+                )
+            return actions
 
 
 def worker(folder, settings, device, inbox, results):
@@ -104,14 +167,21 @@ def worker(folder, settings, device, inbox, results):
         m = Model(folder, device)
         black = np.zeros((480, 640, 3), np.uint8)
         project(fk, m.predict(np.zeros(6), black, black))
-        results.put(("ready", m.device))
+        results.put(("ready", m.device, m.label))
         while True:
             item = inbox.get()
             if item is None:
                 break
-            stamp, q, x, w = item
+            stamp, q, x, w, selection = item
             start = clock()
-            actions = m.predict(q, x, w)
+            try:
+                actions = m.predict(q, x, w, selection)
+            except Exception as exc:
+                if selection is None:
+                    raise
+                print("Attention disabled:", exc, flush=True)
+                actions = m.predict(q, x, w)
+                m.stats["error"] = str(exc)
             path, flags = project(fk, actions)
             names = [k[:-4] for k in NAMES]
             mapping = [fk.mapping[n] for n in names]
@@ -121,6 +191,8 @@ def worker(folder, settings, device, inbox, results):
                 [fk.fit["offset_deg"][n] for n in names]
             )
             chunk = np.vstack([q, actions]) * scale + offset
-            results.put(("path", stamp, path, flags, (clock() - start) * 1000, chunk))
+            results.put(
+                ("path", stamp, path, flags, (clock() - start) * 1000, chunk, m.stats)
+            )
     except Exception:  # noqa: BLE001 - relay worker traceback
         results.put(("error", traceback.format_exc()))

@@ -15,6 +15,7 @@ from time import perf_counter as clock
 import cv2 as cv
 import numpy as np
 
+from .shadow_attention import Panel
 from .shadow_driver import START, STOP, WAIT, drive
 from .shadow_ghost import Loop, paint
 from .shadow_link import Receiver
@@ -113,7 +114,10 @@ class View:
         text(im, mode, 350, 39, gold, 0.6)
         text(
             im,
-            "VANILLA ACT    /    " + device.upper() + "    /    100 targets at 30 Hz",
+            getattr(self, "label", "Vanilla").upper()
+            + " ACT    /    "
+            + device.upper()
+            + "    /    100 targets at 30 Hz",
             905,
             39,
             white,
@@ -371,11 +375,17 @@ class Controls:
 
 def viewer(args, telemetry, command=None):
     controls = Controls(command)
+    panel = Panel(getattr(args, "attention", False))
+    pending = None
+    next_map = 0
+    last_stats = None
+    disabled = False
     from .cameras import scene_rgb
     from .collect import white_balance
     from .shadow_camera import streams
 
     v = View()
+    v.label = getattr(args, "label", "Vanilla")
     from .shadow_projection import Perspective
 
     if args.settings is not None:
@@ -462,6 +472,19 @@ def viewer(args, telemetry, command=None):
                 if busy is not None:
                     try:
                         result = receive(args.results, 0)
+                        if (
+                            len(result) > 6
+                            and result[1] >= valid_since
+                            and not issue
+                            and now - result[1] < 1
+                        ):
+                            last_stats = result[6]
+                            if "error" in last_stats:
+                                disabled = True
+                                panel.active = False
+                                panel.clear()
+                            elif panel.active and pending is not None:
+                                panel.update(pending, last_stats, now)
                         busy = None
                     except queue.Empty:
                         if now - busy > 12:
@@ -480,7 +503,7 @@ def viewer(args, telemetry, command=None):
                 )
                 mode = "WATCH ONLY / No encoder data"
                 note = "Waiting for independent driver"
-                ghost = getattr(v, "overlay", False) and v.visual
+                ghost = not panel.active and getattr(v, "overlay", False) and v.visual
                 if ghost and (
                     issue or failed or sample is None or now - sample[0] >= 0.12
                 ):
@@ -520,8 +543,16 @@ def viewer(args, telemetry, command=None):
                         and not failed
                         and busy is None
                         and fid != last_sent
+                        and (not panel.active or now >= next_map)
                     ):
-                        args.inbox.put_nowait((min(ts, tw, stamp), q, *imgs))
+                        pending = (
+                            tuple(img.copy() for img in imgs) if panel.active else imgs
+                        )
+                        args.inbox.put_nowait(
+                            (min(ts, tw, stamp), q, *pending, panel.selection)
+                        )
+                        if panel.active:
+                            next_map = now + 1 / args.attention_hz
                         last_sent = fid
                         busy = now
                     note = f"Encoder age {(now - stamp) * 1000:.0f} ms"
@@ -549,7 +580,27 @@ def viewer(args, telemetry, command=None):
                 if failed:
                     mode = "ACT OFFLINE / No prediction"
                 v.footer = controls.footer(ready)
-                canvas = v.draw(imgs, pose, result, mode, args.backend, note)
+                if panel.active:
+                    if (
+                        result is None
+                        or issue
+                        or failed
+                        or sample is None
+                        or now - sample[0] >= 0.12
+                    ):
+                        panel.clear()
+                    canvas = panel.draw(
+                        imgs, mode, note, v.footer, v.label, args.backend
+                    )
+                else:
+                    canvas = v.draw(imgs, pose, result, mode, args.backend, note)
+                    tip = "Attention unavailable" if disabled else "A: Attention"
+                    if last_stats and "selection" not in last_stats:
+                        tip += f"   ACT {last_stats['infer']:.0f} ms"
+                        if last_stats["mb"] is not None:
+                            tip += f"   {last_stats['mb']:.0f} MiB"
+                    if not controls.confirm:
+                        text(canvas, tip, 1040, 805, mint, 0.45)
                 text(canvas, info, 22, 765, gold if issue else mint, 0.48)
                 if not wrist_ok:
                     text(
@@ -568,6 +619,13 @@ def viewer(args, telemetry, command=None):
                     k, ready
                 ):
                     break
+                if not disabled and panel.key(k):
+                    valid_since = clock()
+                    result = last_stats = None
+                    next_map = 0
+                    if hasattr(v, "loop"):
+                        v.loop.clear()
+                    continue
                 if k in (32, 71, 103):
                     valid_since = clock()
                     result = None
@@ -636,6 +694,7 @@ def check(args):
         note = "Synthetic input  /  connectivity check only"
     fk = RobotFK(args.settings)
     v = View()
+    v.label = getattr(args, "label", "Vanilla")
     from .shadow_projection import Perspective
 
     v.camera = Perspective(args.settings)
@@ -645,16 +704,33 @@ def check(args):
     v.setup_visual(fk, args)
     pts = geometry(fk, q)
     v.hist.append(pts)
-    args.inbox.put((clock(), q, *images))
+    panel = Panel(args.attention)
+    panel.live = False
+    args.inbox.put((clock(), q, *images, panel.selection))
     r = receive(args.results, 120)
 
+    if panel.active:
+        if "error" in r[6]:
+            raise RuntimeError(r[6]["error"])
+        panel.update(images, r[6], clock())
+        print("Shares %: XIMEA Wrist Motor FK Latent", r[6]["shares"])
+
     def render(t):
+        if panel.active:
+            return panel.draw(
+                images,
+                "OFFLINE / No hardware",
+                note,
+                "Offline attention preview",
+                v.label,
+                args.backend,
+            )
         v.preview_time = t
         return v.draw(
             images, (pts, arm(fk)), r, "OFFLINE    /    No hardware", args.backend, note
         )
 
-    if v.visual and args.dataset and v.camera.R is not None:
+    if not panel.active and v.visual and args.dataset and v.camera.R is not None:
         v.loop.begin(v.visual, r[5], 0)
     else:
         v.overlay = False
@@ -680,7 +756,7 @@ def check(args):
         v.visual.close()
     out = Path("local/shadow")
     out.mkdir(parents=True, exist_ok=True)
-    file = out / "preview.png"
+    file = out / ("attention.png" if panel.active else "preview.png")
     if not cv.imwrite(str(file), im):
         raise RuntimeError(file)
     print(
@@ -711,7 +787,13 @@ def main():
     p.add_argument("--serial")
     p.add_argument("--wrist", type=int, default=0)
     p.add_argument("--movie", action="store_true")
+    p.add_argument(
+        "--attention", action="store_true", help="Start with decoder camera maps"
+    )
+    p.add_argument("--attention-hz", type=int, choices=range(1, 11), default=6)
     args = p.parse_args()
+    if args.movie and args.attention:
+        p.error("--movie is for Ghost only")
     if args.movie and not (args.dataset and args.check):
         p.error("--movie requires --check and --dataset")
     if args.dataset and not args.check:
@@ -768,8 +850,8 @@ def display(args, command=None):
                 "Loading ACT and checking 100 predictions before hardware startup...",
                 flush=True,
             )
-            _, args.backend = receive(args.results, 180)
-            print("ACT ready:", args.backend, flush=True)
+            _, args.backend, args.label = receive(args.results, 180)
+            print("ACT ready:", args.label, args.backend, flush=True)
             if args.check:
                 return check(args)
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
