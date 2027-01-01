@@ -10,9 +10,9 @@ https://github.com/user-attachments/assets/bb79fd2b-d665-4c0d-9519-a5b7c8a8f5be
 
 [Open the MP4 directly](docs/collection/SO101-3-Episode.mp4?raw=true) · [View recording metrics](#three-pick-and-place-demonstrations)
 
-> **Available now** · Dataset inspection, calibrated FK, camera preflight, calibration, FK validation an experimental LeRobot recorder, and offline episode review and export. Physical teleoperation runs in `--teleop` or `--record` modes. Autopilot and extended ACT training remain planned integrations.
+**Current milestone** · We trained vanilla ACT on three demonstrations and inspected its predictions during human teleoperation. The leader controls the follower. Shadow Mode displays the model's proposed motion. FK-extended training and autonomous control are planned.
 
-[Episode Studio](#episode-studio) · [Live FK results](#live-fk-results) · [Camera setup and rates](#cameras-and-frame-rates) · [Quick start](#quick-start) · [ACT and FK](#act-and-fk) · [System architecture](#architecture) · [Experiment design](#experiment) · [Code map](#code-map)
+[Train in Colab](#vanilla-act) · [Shadow Mode](#shadow-mode) · [Episode Studio](#episode-studio) · [Live FK results](#live-fk-results) · [Camera setup and rates](#cameras-and-frame-rates) · [Quick start](#quick-start) · [ACT and FK](#act-and-fk) · [System architecture](#architecture) · [Experiment design](#experiment) · [Code map](#code-map)
 
 ## ACT and FK
 
@@ -168,22 +168,25 @@ The solver estimates the layout of four 50 mm ArUco markers (DICT_4X4_50, IDs 0�
 Review `D50_jaw_results.json` for range flags and four-fold FK errors before selecting the candidate. Table and D50 geometry stay fixed across folds. These errors measure agreement with optical estimates. The solver writes `calibration.json` and `skeleton.xml` to the new folder for `RobotFK`. Existing profiles stay untouched.
 
 <a id="architecture"></a>
-## Planned system architecture
+## System architecture
 
-Four applications share a calibration profile. Operators can run FK Validation before recording demonstrations or starting Autopilot. Training runs separately, offline.
+Run FK Validation before recording if desired. Episode Studio prepares the training set locally. Bring the trained checkpoint back from Colab to inspect predictions on the robot.
 
 ```mermaid
 flowchart TD
     C["01 · Calibration"] --> P[("Calibration profile")]
     P --> V["02 · FK Validation"]
     P --> D["03 · Data Collection"]
-    P --> A["04 · Autopilot"]
     V -.->|Optional approval| D
-    V -.->|Optional approval| A
-    D --> Z[("LeRobot recordings and profile snapshot")]
-    Z --> T["Colab · Trim, compute FK and train ACT"]
-    T --> M[("Model and input settings")]
-    M --> A
+    D --> E["Episode Studio · Review and trim"]
+    E --> T["Colab · Vanilla ACT"]
+    T --> M[("Checkpoint and processors")]
+    M --> S["04 · Shadow Mode"]
+    P --> S
+    H["Leader"] --> F["Follower"]
+    F -->|Encoder readings| S
+    Cams["Scene and wrist RGB"] --> S
+    S --> G["MuJoCo view and predicted path"]
 ```
 
 ### 01 · Calibration
@@ -380,7 +383,65 @@ The browser opens a local recording picker. Keep the terminal open and press **C
 
 The export trims both camera streams, reindexes frames and episodes, recalculates statistics and retains D50 settings, selected logs and the source selection plan. The original recordings remain intact. Use the exported LeRobot v3 directory for training. The optional CSV contains motor and FK data for analysis only.
 
-### 04 · Autopilot
+<a id="vanilla-act"></a>
+### Vanilla ACT training in Colab
+
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/emrahe82/so101-act-extended/blob/main/notebooks/SO101_Vanilla_ACT_Colab_v1_1.ipynb)
+
+[View the notebook on GitHub](notebooks/SO101_Vanilla_ACT_Colab_v1_1.ipynb) · Turkish instructions · LeRobot 0.7.1
+
+1. Zip one Episode Studio training export with `meta/info.json`, `data/` and `videos/`. A saved trim plan alone does not contain the training data.
+2. Select a GPU runtime. Leave `DATA_PATH` empty to upload the ZIP. Start with `STEPS = 2` and `BATCH = 2` to test both video streams, training, checkpoint loading and offline inference.
+3. For a longer run, change `STEPS` and rerun training and the remaining cells. The notebook uses LeRobot's `lerobot-train` and plots total loss, L1 and KL. Set `DOWNLOAD = True` in the final cell to download the inference ZIP. Keep the full checkpoints separately to resume training.
+
+The first pipeline check read **3 episodes and 1,140 frames**. This verifies the data and inference path. Grasp success on unseen episodes remains unmeasured.
+
+<a id="shadow-mode"></a>
+### 04 · Shadow Mode
+
+**What would ACT do next?** Move the leader while watching the yellow MuJoCo arm follow the measured joints. The purple line shows the next 100 joint targets projected through calibrated FK, about 3.3 seconds at 30 Hz. Only human teleoperation sends motor commands.
+
+![Live SO-101 teleoperation with XIMEA and wrist images, the Menagerie arm and ACT trajectory](docs/shadow/live.webp)
+
+In this frame, the green D50 center and the orange first target are **132.6 mm apart**, even though all 100 targets are within the model's joint ranges. The dotted line shows that gap. The prediction used inputs 128 ms old while the encoder reading was 13 ms old. Motion during that interval can contribute to the difference.
+
+| Display | How to read it |
+| --- | --- |
+| Green point and trail | Current position and recent motion from measured joints |
+| Orange 0 | First absolute motor target converted to XYZ |
+| Purple path | Predicted targets in the robot base frame |
+| Live to ACT[0] | Straight-line distance in mm between the displayed points |
+| Model limits | Number of predicted poses outside at least one MuJoCo joint range |
+
+Vanilla ACT consumes two RGB images and six joint readings. FK supplies the visualization. The D50 center is attached to the moving jaw. It is distinct from the fingertip contact point. ArUco markers align the display with the scene camera at startup.
+
+#### Run Shadow Mode on Windows
+
+Use a configured LeRobot environment and a calibrated profile in `local/d50_one/`. Replace the example filename with the downloaded checkpoint ZIP. First check rendering without connecting hardware.
+
+```cmd
+conda activate lerobot
+cd /d C:\so101-act-extended
+set "ACT=%USERPROFILE%\Downloads\train_f0fc81_vanilla_act.zip"
+python -m so101_act.shadow --check --model "%ACT%"
+start local\shadow\preview.png
+```
+
+![Offline CUDA and Menagerie render check with two black synthetic camera inputs](docs/shadow/offline.webp)
+
+Black images are expected in this test. To replay a recorded frame, append `--dataset "path_to_export" --episode 0 --frame 100` to the check command.
+
+For live use, keep three or four table markers visible during preview. The example uses leader COM9 and follower COM7. Verify both assignments first.
+
+```cmd
+python -m so101_act.shadow --teleop --model "%ACT%" --wrist 0
+```
+
+**Enter starts physical teleoperation.** Park the arm on a stable support before pressing **Q**, then **Y** to disconnect. Torque can release. Closing the display with **X** leaves teleoperation running. If the display is gone, support the arm before pressing **Ctrl+C** in the original terminal.
+
+Press **M** for model or skeleton, **D** for D50 center or gripper origin and **R** to restore the camera view. Drag to orbit and scroll to zoom. See the [Shadow Mode guide](docs/shadow-mode.md) for model paths, camera recovery and observer-only mode.
+
+### Autopilot (planned)
 
 The trained policy uses both camera views and the current follower state. FK features must use the same units, coordinate frame and token order as training.
 
@@ -405,12 +466,12 @@ flowchart TD
 
 This diagram describes the intended control loop. Command limits, rejection of stale observations and stop behavior still need verification before deployment on hardware.
 
-### Offline training in Colab
+### Proposed FK-extended training
 
 ```mermaid
 flowchart TD
-    Z[("Raw ZIP")] --> D["Check integrity and timing"]
-    D --> T["Trim and split by episode"]
+    Z[("Episode Studio export")] --> D["Check integrity and timing"]
+    D --> T["Split by episode"]
     T --> V["Two camera views"]
     T --> Q["Measured joint positions"]
     T --> A["Future action chunks"]
@@ -440,6 +501,8 @@ Our primary metric is the fraction of trials in which the robot grasps the objec
 
 | File | Purpose |
 | --- | --- |
+| [Vanilla ACT notebook](notebooks/SO101_Vanilla_ACT_Colab_v1_1.ipynb) | Train with LeRobot and export a local checkpoint |
+| [shadow.py](so101_act/shadow.py) and [guide](docs/shadow-mode.md) | Compare the follower with ACT predictions in MuJoCo |
 | [episode_studio.py](episode_studio.py) and [viewer](episode_studio.html) | Review, trim and exclude demonstrations locally |
 | [studio_export.py](studio_export.py) | Build a separate LeRobot v3 training dataset from the saved selections |
 | [collect.py](so101_act/collect.py) | Records demonstrations with optional FK validation and verifies the local ZIP |
