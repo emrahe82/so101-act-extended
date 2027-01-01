@@ -90,6 +90,7 @@ def find_model(explicit):
 
 class Visual:
     def __init__(self, fk, settings, explicit=None):
+        self.settings = settings
         self.fk = fk
         mj = fk.mj
         scene = find_model(explicit)
@@ -120,10 +121,15 @@ class Visual:
     def close(self):
         self.renderer.close()
 
-    def paint(self, im, view, camera):
+    def paint(self, im, view, camera, simulated=None):
         mj = self.fk.mj
         for dst, src in self.pairs:
             self.d.qpos[dst] = self.fk.data.qpos[src]
+        if simulated is not None:
+            from .replay_dynamics import NAMES
+
+            for n, value in zip(NAMES, simulated, strict=True):
+                self.d.joint(n).qpos[0] = value
         mj.mj_forward(self.m, self.d)
         base = self.d.body("base")
         B = base.xmat.reshape(3, 3)

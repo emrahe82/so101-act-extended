@@ -111,7 +111,16 @@ def worker(folder, settings, device, inbox, results):
                 break
             stamp, q, x, w = item
             start = clock()
-            path, flags = project(fk, m.predict(q, x, w))
-            results.put(("path", stamp, path, flags, (clock() - start) * 1000))
+            actions = m.predict(q, x, w)
+            path, flags = project(fk, actions)
+            names = [k[:-4] for k in NAMES]
+            mapping = [fk.mapping[n] for n in names]
+            scale = np.array([d["scale_rad_per_unit"] for d in mapping])
+            scale[-1] *= fk.fit["gripper_gain"]
+            offset = np.array([d["offset_rad"] for d in mapping]) + np.deg2rad(
+                [fk.fit["offset_deg"][n] for n in names]
+            )
+            chunk = np.vstack([q, actions]) * scale + offset
+            results.put(("path", stamp, path, flags, (clock() - start) * 1000, chunk))
     except Exception:  # noqa: BLE001 - relay worker traceback
         results.put(("error", traceback.format_exc()))

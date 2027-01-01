@@ -1,6 +1,20 @@
-# Shadow v6 · single-command teleoperation
+# Shadow v7 · single-command teleoperation
 
 From the configured checkout, run `python -m so101_act.shadow --teleop --model "%USERPROFILE%\Downloads\train_f0fc81_vanilla_act.zip" --wrist 0`. Do not run shadow_driver or shadow_link alongside this command. Enter starts physical COM9 to COM7 teleoperation. Park on stable mechanical support before pressing Q then Y. N cancels. Disconnect can release torque. No auto-park. Closing the display with X or losing the camera or model does not request a driver stop. If the viewer is gone, support the arm before Ctrl+C in the original terminal. Keep the terminal open during use. Driver failure and loss of power can still drop the arm. Live Windows teleoperation with CUDA and the Menagerie arm has been demonstrated.
+
+## V7 overlay
+
+The large panel uses the live XIMEA image. With fresh encoders and both cameras, hold still for 250 ms. Shadow takes one ACT chunk and simulates the six calibrated joint references at 30 Hz with MuJoCo. Initial velocity is zero. Simulation is display-only. Opacity falls from 82% to 13% over 3.33 seconds and the final pose holds for 300 ms. Moving a joint more than 1 degree or the gripper more than 2 LeRobot units from the anchor clears the preview. Space refreshes a changed scene without moving the arm. G toggles the previous 3D view. A camera or encoder interruption clears the replay. XIMEA ref is an older viewpoint and may be misaligned if the camera has moved.
+
+The renderer and simulation use the same local Menagerie model when available. The simplified renderer uses contact-free dynamics from replay_dynamics.py. No real objects are reconstructed from the camera. The overlay is an estimate, not a collision or accuracy guarantee. ACT references never enter the motor loop.
+
+Offline example with a LeRobot export including d50/settings:
+
+```cmd
+python -m so101_act.shadow --check --dataset "PATH_TO_EXPORT" --frame 100 --model "%ACT%" --movie
+```
+
+With a usable camera pose and renderer, this writes two cycles over one recorded image to local/shadow/overlay.mp4. It requires PyAV with libx264 support.
 
 The following separate-terminal modes remain optional.
 
@@ -18,7 +32,7 @@ This generates synthetic encoder samples only. In B run:
 python -m so101_act.shadow --watch --model "%USERPROFILE%\Downloads\train_f0fc81_vanilla_act.zip" --wrist 0
 ```
 
-Look for SIMULATION. Close B's display with Q, reopen and verify the sender continues. Stop A with Ctrl+C and check that the viewer clears the prediction. End both programs before any physical operation. Synthetic joints are unrelated to camera images. The model output in this test is only for checking the pipeline.
+Press G and look for SIMULATION. Close B's display with Q, reopen and verify the sender continues. Stop A with Ctrl+C and check that the viewer clears the prediction. End both programs before any physical operation. Synthetic joints are unrelated to camera images. The model output in this test is only for checking the pipeline.
 
 For a fully offline check use --check instead of --watch. Add --dataset PATH --episode 0 --frame 100 for a LeRobot v3 training export. Otherwise it uses black images and zero joints. Output is local/shadow/preview.png.
 
@@ -28,7 +42,7 @@ Only after inspection and supported testing. Use separate terminal windows. Stop
 
 For normal shutdown first park the follower on stable mechanical support using the leader, then Ctrl+C in A. Disconnect may release torque. No automatic parking or guaranteed hold. Driver crash, power loss, USB failure or closing A can still drop the arm. Never rely on the UI as a safety device.
 
-Mouse drag orbits, wheel zooms, R resets, D switches between D50 center and gripper origin. Mint is measured history, orange first target, purple the ACT chunk. Range flags are predictions only.
+In the 3D view, mouse drag orbits, wheel zooms, R resets, D switches between D50 center and gripper origin. Mint is measured history, orange first target, purple the ACT chunk. Range flags are predictions only.
 
 ## Shadow v4 camera recovery
 

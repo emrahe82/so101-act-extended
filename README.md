@@ -10,7 +10,8 @@ https://github.com/user-attachments/assets/bb79fd2b-d665-4c0d-9519-a5b7c8a8f5be
 
 [Open the MP4 directly](docs/collection/SO101-3-Episode.mp4?raw=true) · [View recording metrics](#three-pick-and-place-demonstrations)
 
-**Current milestone** · We trained vanilla ACT on three demonstrations and inspected its predictions during human teleoperation. The leader controls the follower. Shadow Mode displays the model's proposed motion. FK-extended training and autonomous control are planned.
+**Ghost Overlay · Vanilla ACT trained on three demonstrations**
+Pause the physical arm and watch a simulated SO-101 move over the live camera image. The operator controls the real arm throughout. [See the two live examples](#shadow-mode).
 
 [Train in Colab](#vanilla-act) · [Shadow Mode](#shadow-mode) · [Episode Studio](#episode-studio) · [Live FK results](#live-fk-results) · [Camera setup and rates](#cameras-and-frame-rates) · [Quick start](#quick-start) · [ACT and FK](#act-and-fk) · [System architecture](#architecture) · [Experiment design](#experiment) · [Code map](#code-map)
 
@@ -186,7 +187,7 @@ flowchart TD
     H["Leader"] --> F["Follower"]
     F -->|Encoder readings| S
     Cams["Scene and wrist RGB"] --> S
-    S --> G["MuJoCo view and predicted path"]
+    S --> G["MuJoCo simulation and live Ghost Overlay"]
 ```
 
 ### 01 · Calibration
@@ -397,9 +398,37 @@ The export trims both camera streams, reindexes frames and episodes, recalculate
 The first pipeline check read **3 episodes and 1,140 frames**. This verifies the data and inference path. Grasp success on unseen episodes remains unmeasured.
 
 <a id="shadow-mode"></a>
-### 04 · Shadow Mode
+### 04 · Shadow Mode and Ghost Overlay
 
-**What would ACT do next?** Move the leader while watching the yellow MuJoCo arm follow the measured joints. The purple line shows the next 100 joint targets projected through calibrated FK, about 3.3 seconds at 30 Hz. Only human teleoperation sends motor commands.
+**What would ACT do next if the operator paused here?** The yellow arm is a MuJoCo simulation drawn over the live XIMEA image. The physical follower stays under leader control. The left camera panels show the original inputs.
+
+#### What we saw after three demonstrations
+
+With the tube on the table, the simulated arm appeared to reach toward it. When the operator held the tube in the gripper, the preview moved toward the bin.
+
+![Live Ghost Overlay with the tube on the table and the simulated yellow arm approaching it](docs/shadow/ghost-approach.webp)
+
+*Approach preview, 0.61 seconds into the simulated motion.*
+
+After the operator released the tube into the bin, the preview appeared to move back toward the starting pose.
+
+![Tube in the bin with the simulated arm moving away from the physical gripper](docs/shadow/ghost-reset.webp)
+
+*Return preview, 0.70 seconds into a separate prediction.*
+
+These are qualitative observations from a human-operated session. The tube and bin appear in the camera images but have no simulated contact geometry. We have yet to measure autonomous grasp success or generalization to new scenes.
+
+#### How the preview works
+
+1. Hold the follower still for 250 ms. ACT uses the scene image, wrist image and six encoder readings to produce 100 joint references at 30 Hz.
+2. MuJoCo starts at the calibrated joint positions with zero initial velocity. It applies each reference in sequence and integrates the motion over 3.33 seconds.
+3. The yellow arm fades from 82% to 13% opacity, holds the last pose for 300 ms and repeats the same prediction. Moving a joint by more than 1° or the gripper by more than 2 LeRobot units clears the preview. Press **Space** for a fresh prediction if only the scene changed.
+
+[Watch two offline replay cycles (MP4)](docs/shadow/ghost-replay.mp4?raw=true) · This example uses a recorded frame and the simplified model. The live screenshots above use the Menagerie model.
+
+#### Why keep the 3D view?
+
+Press **G** to inspect the reference sequence. The purple line connects the FK positions of the commanded angles. A servo can receive its next reference before reaching the previous one. Ghost Overlay shows how the simulated arm responds over time, while this view lets us inspect the commands themselves.
 
 ![Live SO-101 teleoperation with XIMEA and wrist images, the Menagerie arm and ACT trajectory](docs/shadow/live.webp)
 
@@ -439,7 +468,11 @@ python -m so101_act.shadow --teleop --model "%ACT%" --wrist 0
 
 **Enter starts physical teleoperation.** Park the arm on a stable support before pressing **Q**, then **Y** to disconnect. Torque can release. Closing the display with **X** leaves teleoperation running. If the display is gone, support the arm before pressing **Ctrl+C** in the original terminal.
 
-Press **M** for model or skeleton, **D** for D50 center or gripper origin and **R** to restore the camera view. Drag to orbit and scroll to zoom. See the [Shadow Mode guide](docs/shadow-mode.md) for model paths, camera recovery and observer-only mode.
+Press **G** to switch between Ghost Overlay and the 3D view. In 3D, press **M** for model or skeleton, **D** for D50 center or gripper origin and **R** to restore the camera view. Drag to orbit and scroll to zoom. See the [Shadow Mode guide](docs/shadow-mode.md) for model paths, camera recovery and observer-only mode.
+
+#### Check the simulation against recorded motion
+
+Run `python -m so101_act.replay_dynamics --dataset "PATH_TO_RAW_RECORDING"` with the local Menagerie scene. This offline check replays recorded motor references and compares the simulated motion with measured joints. It writes a [report and per-episode CSV files](docs/dynamics-replay.md) under `local/dynamics/`. It requires no robot, cameras or ACT checkpoint.
 
 ### Autopilot (planned)
 
@@ -502,6 +535,8 @@ Our primary metric is the fraction of trials in which the robot grasps the objec
 | File | Purpose |
 | --- | --- |
 | [Vanilla ACT notebook](notebooks/SO101_Vanilla_ACT_Colab_v1_1.ipynb) | Train with LeRobot and export a local checkpoint |
+| [shadow_ghost.py](so101_act/shadow_ghost.py) | Manage the fading preview and reset it when the physical arm moves |
+| [replay_dynamics.py](so101_act/replay_dynamics.py) | Step MuJoCo through joint references and evaluate recorded episodes |
 | [shadow.py](so101_act/shadow.py) and [guide](docs/shadow-mode.md) | Compare the follower with ACT predictions in MuJoCo |
 | [episode_studio.py](episode_studio.py) and [viewer](episode_studio.html) | Review, trim and exclude demonstrations locally |
 | [studio_export.py](studio_export.py) | Build a separate LeRobot v3 training dataset from the saved selections |

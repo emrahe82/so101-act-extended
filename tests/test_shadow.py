@@ -223,3 +223,24 @@ class TestPerspective(unittest.TestCase):
         view.key(ord("r"))
         self.assertFalse(view.orbit)
         self.assertIs(view.camera, cam)
+
+
+class TestGhost(unittest.TestCase):
+    def test_fade_repeat_and_movement(self):
+        from so101_act.shadow_ghost import Loop
+
+        loop = Loop()
+        q = np.zeros(6)
+        self.assertFalse(loop.update(q, 0))
+        self.assertTrue(loop.update(q, 0.3))
+        loop.track = np.repeat(np.arange(101)[:, None], 6, axis=1)
+        loop.start = 0
+        self.assertGreater(loop.frame(0)[1], loop.frame(3.3)[1])
+        np.testing.assert_allclose(loop.frame(1)[0], 30)
+        np.testing.assert_allclose(loop.frame(3.64)[0], 0.2)
+        self.assertTrue(loop.update(q + 0.1, 4))
+        self.assertIsNotNone(loop.track)
+        self.assertFalse(loop.update(q + 2, 4.1))
+        self.assertIsNone(loop.track)
+        self.assertTrue(loop.update(q + 2, 4.4))
+        self.assertFalse(loop.update(q + [2, 2, 2, 2, 2, 6], 5))

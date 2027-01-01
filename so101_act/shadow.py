@@ -16,6 +16,7 @@ import cv2 as cv
 import numpy as np
 
 from .shadow_driver import START, STOP, WAIT, drive
+from .shadow_ghost import Loop, paint
 from .shadow_link import Receiver
 from .shadow_policy import RobotFK, geometry, worker
 
@@ -54,6 +55,8 @@ class View:
         self.reset()
         self.point = 1
         self.prev = None
+        self.loop = Loop()
+        self.overlay = True
         self.hist = deque(maxlen=180)
 
     visual = None
@@ -78,6 +81,8 @@ class View:
         self.zoom = 1.0
 
     def mouse(self, event, x, y, flags, _):
+        if self.overlay and self.visual:
+            return
         if event == cv.EVENT_MOUSEWHEEL:
             self.zoom = np.clip(
                 self.zoom * (1.12 if flags > 0 else 1 / 1.12), 0.45, 3.0
@@ -89,6 +94,11 @@ class View:
         self.prev = x, y
 
     def key(self, k):
+        if k in (71, 103, 32):
+            self.loop.clear()
+            if k != 32:
+                self.overlay = not self.overlay
+                self.reset()
         if k in (77, 109):
             self.show_model = not self.show_model
         if k in (ord("d"), ord("D")):
@@ -119,6 +129,19 @@ class View:
                 (300, 225),
                 interpolation=cv.INTER_AREA,
             )
+        if self.overlay and self.visual:
+            try:
+                return paint(
+                    im,
+                    self,
+                    images[0],
+                    pose,
+                    getattr(self, "preview_time", clock()),
+                    note,
+                )
+            except Exception as exc:  # noqa: BLE001
+                print("Overlay fallback", exc, flush=True)
+                self.overlay = False
         text(im, "FOLLOWER    /    encoder FK", 22, 385, mint, 0.62)
         text(im, "ACT    /    predicted command FK", 22, 490, violet, 0.62)
         text(
@@ -233,7 +256,7 @@ class View:
             cv.circle(im, proj(points[self.point]), 8, mint, -1, cv.LINE_AA)
             text(border, xyz(points[self.point]), 22, 422, white, 0.66)
         if result is not None:
-            _, _stamp, paths, flags, ms = result
+            _, _stamp, paths, flags, ms = result[:5]
             p = paths[:, self.point]
             stroke(p, violet, 3)
             labels = []
@@ -457,6 +480,11 @@ def viewer(args, telemetry, command=None):
                 )
                 mode = "WATCH ONLY / No encoder data"
                 note = "Waiting for independent driver"
+                ghost = getattr(v, "overlay", False) and v.visual
+                if ghost and (
+                    issue or failed or sample is None or now - sample[0] >= 0.12
+                ):
+                    v.loop.clear()
                 if sample and now - sample[0] < 0.12:
                     stamp, values, sim = sample
                     q = np.array(values)
@@ -468,7 +496,31 @@ def viewer(args, telemetry, command=None):
                         if sim
                         else "WATCH ONLY / Encoder live"
                     )
-                    if not issue and not failed and busy is None and fid != last_sent:
+                    request = True
+                    if ghost:
+                        request = False
+                        if not issue and not failed and v.loop.update(q, now):
+                            if (
+                                result
+                                and result[1] >= max(v.loop.since, valid_since)
+                                and now - result[1] < 1
+                                and v.loop.track is None
+                                and not v.loop.error
+                            ):
+                                try:
+                                    v.loop.begin(v.visual, result[5], clock())
+                                    v.loop.start = clock()
+                                except Exception as exc:  # noqa: BLE001
+                                    print("Ghost unavailable:", exc, flush=True)
+                                    v.loop.error = str(exc)
+                            request = v.loop.track is None and not v.loop.error
+                    if (
+                        request
+                        and not issue
+                        and not failed
+                        and busy is None
+                        and fid != last_sent
+                    ):
                         args.inbox.put_nowait((min(ts, tw, stamp), q, *imgs))
                         last_sent = fid
                         busy = now
@@ -516,6 +568,9 @@ def viewer(args, telemetry, command=None):
                     k, ready
                 ):
                     break
+                if k in (32, 71, 103):
+                    valid_since = clock()
+                    result = None
                 v.key(k)
     finally:
         if command is not None and command.value == START:
@@ -592,9 +647,35 @@ def check(args):
     v.hist.append(pts)
     args.inbox.put((clock(), q, *images))
     r = receive(args.results, 120)
-    im = v.draw(
-        images, (pts, arm(fk)), r, "OFFLINE    /    No hardware", args.backend, note
-    )
+
+    def render(t):
+        v.preview_time = t
+        return v.draw(
+            images, (pts, arm(fk)), r, "OFFLINE    /    No hardware", args.backend, note
+        )
+
+    if v.visual and args.dataset and v.camera.R is not None:
+        v.loop.begin(v.visual, r[5], 0)
+    else:
+        v.overlay = False
+    im = render(1.0)
+    if args.movie and v.loop.track is not None:
+        import av
+
+        target = Path("local/shadow/overlay.mp4")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with av.open(str(target), "w") as output:
+            stream = output.add_stream("libx264", rate=30)
+            stream.width, stream.height = 1480, 830
+            stream.pix_fmt = "yuv420p"
+            stream.options = {"preset": "veryfast", "crf": "18"}
+            for i in range(218):
+                frame = av.VideoFrame.from_ndarray(render(i / 30), format="bgr24")
+                for packet in stream.encode(frame):
+                    output.mux(packet)
+            for packet in stream.encode():
+                output.mux(packet)
+        print(target.resolve())
     if v.visual:
         v.visual.close()
     out = Path("local/shadow")
@@ -629,7 +710,10 @@ def main():
     p.add_argument("--sticks", action="store_true")
     p.add_argument("--serial")
     p.add_argument("--wrist", type=int, default=0)
+    p.add_argument("--movie", action="store_true")
     args = p.parse_args()
+    if args.movie and not (args.dataset and args.check):
+        p.error("--movie requires --check and --dataset")
     if args.dataset and not args.check:
         p.error("--dataset requires --check")
     args.settings = args.settings or (

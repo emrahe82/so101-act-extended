@@ -1,0 +1,7 @@
+# SO-101 offline dynamics check
+
+Run `python -m so101_act.replay_dynamics` from the project root in the existing V6 environment. This reads the raw so101_pickplace_20261231_173723_262076 folder or ZIP in local/datasets or Downloads. Override with --dataset PATH and --scene PATH pointing to robotstudio_so101/scene.xml. No camera or serial access. Results go to a new local/dynamics subdirectory. Share summary.json for comparison. Raw logs never go into Git.
+
+Each interval holds action i from motor sample i until i+1. Elapsed motor time is rounded cumulatively to the nearest physics tick. Command transmission latency is unknown. The initial velocity is zero, and the state is never reset within an episode. The same recorded mapping converts both measured and target values to calibrated radians. Both D50 tracks use recorded FK. The direct baseline compares FK(action i) with FK(measurement i+1). No policy is run. Outside counts refer to intervals with at least one out-of-range command. The 100 mm/s subset is descriptive only.
+
+Optional --reduced runs a contact-free diagnostic using the recording's inertial skeleton and the published [Menagerie SO-101 settings](https://github.com/google-deepmind/mujoco_menagerie/blob/main/robotstudio_so101/so101.xml). It omits mesh and contact geometry. Neither mode adds the actual tube, box, camera payload or D50 payload. The full local scene may have different parameters. This is a replay comparison, not validation for autonomous control.
