@@ -4,16 +4,15 @@
 
 We study this question on an SO-101 arm that learns from human demonstrations. The first task is to pick up an object from a table and place it in a bin. A scene camera shows the workspace, a wrist camera captures the grasp, and six motor readings let us calculate the position of each fingertip relative to the robot base.
 
-https://github.com/user-attachments/assets/bb79fd2b-d665-4c0d-9519-a5b7c8a8f5be
+**Live teleoperation · FK C in Shadow Mode**
 
-*Three teleoperated pick-and-place demonstrations · Scene camera on the left, wrist camera on the right · 51.1 s*
+![FK C simulated gripper reaching toward the tube over the real XIMEA image](docs/shadow/fkc-reach.webp)
 
-[Open the MP4 directly](docs/collection/SO101-3-Episode.mp4?raw=true) · [View recording metrics](#three-pick-and-place-demonstrations)
+*The operator controls the black arm. The yellow arm shows a MuJoCo preview 1.56 seconds into a 3.33-second prediction. ACT sends no commands to the follower.*
 
-**Ghost Overlay · Vanilla ACT trained on three demonstrations**
-Pause the physical arm and watch a simulated SO-101 move over the live camera image. The operator controls the real arm throughout. [See the two live examples](#shadow-mode).
+We trained FK C on **two demonstrations** and used a third for validation. The best checkpoint reached **0.51321 validation L1 at step 3,200**. [See the training curves](#extended-act) or [compare the 3D path and simulation](#shadow-mode).
 
-[Train in Colab](#vanilla-act) · [Shadow Mode](#shadow-mode) · [Episode Studio](#episode-studio) · [Live FK results](#live-fk-results) · [Camera setup and rates](#cameras-and-frame-rates) · [Quick start](#quick-start) · [ACT and FK](#act-and-fk) · [System architecture](#architecture) · [Experiment design](#experiment) · [Code map](#code-map)
+[Extended ACT training](#extended-act) · [Live attention](#attention) · [Vanilla ACT](#vanilla-act) · [Shadow Mode](#shadow-mode) · [Episode Studio](#episode-studio) · [Live FK results](#live-fk-results) · [Camera setup and rates](#cameras-and-frame-rates) · [Quick start](#quick-start) · [ACT and FK](#act-and-fk) · [System architecture](#architecture) · [Experiment design](#experiment) · [Code map](#code-map)
 
 ## ACT and FK
 
@@ -32,9 +31,9 @@ We use the geometry of the arm to convert joint readings into fingertip position
 | XIMEA scene image | Where the object, arm and target bin are relative to one another |
 | C270 wrist image | How the fingers line up with the object at close range |
 | Six encoder readings | Joint configuration and gripper opening |
-| XYZ coordinates from FK | Locations of the fixed and moving fingertips in the robot base frame |
+| XYZ coordinates from FK | Seven points in the robot base frame, including both fingertips |
 
-FK derives both positions from the same encoder readings. It makes a known mechanical relationship explicit without adding another sensor. Our first experiment will encode the six coordinates as six separate tokens using sinusoidal positional encoding. We have yet to measure the effect on grasp success.
+Forward kinematics (FK) turns the same encoder readings into 21 coordinate tokens. The [two-demo experiment](#extended-act) tests how the model uses these features. Grasp success remains unmeasured.
 
 **Why use the robot base frame?** If the camera shifts a few centimeters while the arm stays still, the fingertips move in the image but their base-frame coordinates stay the same. The policy still sees a different image, so we check camera alignment separately.
 
@@ -180,14 +179,17 @@ flowchart TD
     P --> D["03 · Data Collection"]
     V -.->|Optional approval| D
     D --> E["Episode Studio · Review and trim"]
-    E --> T["Colab · Vanilla ACT"]
-    T --> M[("Checkpoint and processors")]
+    E --> T["Colab · Vanilla or FK Extended ACT"]
+    T --> B["FK C · evaluate every 200 steps"]
+    B --> M[("Best checkpoint and processors")]
+    T -->|Vanilla export| S
     M --> S["04 · Shadow Mode"]
     P --> S
     H["Leader"] --> F["Follower"]
     F -->|Encoder readings| S
     Cams["Scene and wrist RGB"] --> S
     S --> G["MuJoCo simulation and live Ghost Overlay"]
+    S --> A["3D command path and camera attention"]
 ```
 
 ### 01 · Calibration
@@ -297,6 +299,11 @@ Saving a copy of the calibration profile with each recording lets us derive diff
 
 #### Three pick-and-place demonstrations
 
+https://github.com/user-attachments/assets/bb79fd2b-d665-4c0d-9519-a5b7c8a8f5be
+
+*Three teleoperated pick-and-place demonstrations · Scene camera on the left, wrist camera on the right · 51.1 s*
+
+
 [**Watch all three episodes with side-by-side camera views** · MP4 · 51.1 s](docs/collection/SO101-3-Episode.mp4?raw=true)
 
 The operator used the leader arm to pick up a tube and place it in a clear bin. The left view shows the approach and transport across the table. The wrist view on the right shows the fingers closing around the tube. The video pairs the two views by dataset frame index and includes the initial pauses.
@@ -397,12 +404,66 @@ The export trims both camera streams, reindexes frames and episodes, recalculate
 
 The first pipeline check read **3 episodes and 1,140 frames**. This verifies the data and inference path. Grasp success on unseen episodes remains unmeasured.
 
+<a id="extended-act"></a>
+## Extended ACT training in Colab
+
+The FK C run used **1,140 frames from three demonstrations**. We held out the last demonstration as a complete sequence. Training started once with seed 1000. The earlier Vanilla run used all three demonstrations for training.
+
+| Split | Episode IDs | Frames | Role |
+| --- | --- | ---: | --- |
+| Train | 0, 1 | 768 | Fit the policy and compute state and action normalization |
+| Validation | 2 | 372 | Select the checkpoint on unseen frames |
+
+Each observation has up to 100 action targets from its own episode. The evaluator ignores padding at the end. The 372 validation frames yield 32,250 valid frame–target pairs because prediction windows overlap.
+
+[Open in Colab](https://colab.research.google.com/github/emrahe82/so101-act-extended/blob/main/notebooks/SO101_ACT_2Train_1Val_Colab.ipynb) · [Training notebook](notebooks/SO101_ACT_2Train_1Val_Colab.ipynb) · [Motor and FK analysis](notebooks/SO101_ACT_C_Motor_Attention.ipynb)
+
+1. Select a GPU runtime and upload the three-episode training ZIP exported by Episode Studio. Include the recorded calibration profile and both camera streams.
+2. Choose `VARIANT = 'C'` to reproduce the run below. The notebook uses LeRobot 0.7.1 ACTPolicy with a custom training loop. Episodes 0 and 1 supply 768 training frames. Episode 2 supplies 372 validation frames. The split stays fixed throughout one run.
+3. Train for 4,000 steps with batch size 8. Every 200 steps the notebook evaluates action predictions with the latent vector set to zero. The lowest normalized validation L1 wins. Download `ACT_C_best.zip` for Shadow Mode and keep `ACT_C_last.zip` for comparison.
+
+### Where the extra tokens go
+
+The model keeps the original six-value motor token. FK computes XYZ at the shoulder lift, elbow, wrist flex, wrist roll, gripper hinge and two fingertip references. The fingertips use collision sphere centers in the Menagerie model, so their coordinates estimate where the fingers are without measuring contact.
+
+Each coordinate gets a sinusoidal encoding in millimeters and learned point and axis identifiers. Variant C carries the coordinate signal in token content. Variant B puts it in the positional embedding. With two 300-token camera views, one motor token, one latent token and 21 FK tokens, the encoder receives **623 tokens**. ACT still predicts 100 sets of six motor references at 30 Hz.
+
+### Two training episodes and one validation episode
+
+| Checkpoint | Step | Train probe L1 | Validation L1 | Joint MAE | Gripper MAE (0–100) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Best | 3,200 | 0.10753 | **0.51321** | 12.07° | 8.36 |
+| Last | 4,000 | 0.09834 | 0.52168 | 12.18° | 8.49 |
+
+![FK C training and validation curves with the selected checkpoint at step 3200](docs/shadow/fk-c-validation.webp)
+
+**How to read the curves.** Train probe and validation L1 use the same inference procedure on a fixed training subset and the held-out episode. Both average absolute errors over six normalized outputs. The center panel tracks the CVAE objective, which combines reconstruction error and a weighted KL penalty. The right panel converts errors for the five arm joints back to degrees. Gripper error uses the 0–100 opening scale.
+
+Validation L1 fell from 0.6880 at step 200 to 0.5307 at step 1,200. Later gains were smaller. From step 3,200 to 4,000 the training probe improved while validation L1 rose by 0.00847. We kept **ACT_C_best.zip** for Shadow Mode. This episode guided selection, leaving no independent test episode.
+
 <a id="shadow-mode"></a>
-### 04 · Shadow Mode and Ghost Overlay
+## 04 · Live teleoperation with FK C
 
-**What would ACT do next if the operator paused here?** The yellow arm is a MuJoCo simulation drawn over the live XIMEA image. The physical follower stays under leader control. The left camera panels show the original inputs.
+The leader drives the physical follower. Shadow reads both cameras and the follower encoders. Press **G** to switch between a simulation of the next 3.33 seconds and the 100 motor references plotted in 3D. Press **A** to inspect the camera features receiving attention.
 
-#### What we saw after three demonstrations
+### Two views of the approach
+
+![FK C reference path rising above the starting point and descending toward the table](docs/shadow/fkc-arc.webp)
+
+*Pose 1 · The measured D50 center is at (202.8, 44.2, 94.3) mm, the same readout as in the opening overlay. The purple curve rises to Z = 236.8 mm at 1 s and descends to 80.9 mm at 3.3 s. The orange first reference is 88.6 mm from the green measured point.*
+
+![FK C command path bending near the bottom with the measured trail in green](docs/shadow/fkc-turn.webp)
+
+*Pose 2 · With the follower closer to the tube, the predicted D50 height falls to 70.1 mm at 2 s and rises to 112.1 mm at 3.3 s. The first reference is 103.2 mm from the measured point.*
+
+![Fading yellow MuJoCo gripper near the tube over the XIMEA camera view](docs/shadow/fkc-close.webp)
+
+*Pose 2 in Ghost Overlay · Both views report (272.6, 111.8, 101.8) mm. At 2.61 s the simulated gripper appears near the tube at 28% opacity. The screenshots were captured separately.*
+
+**Path smoothness.** The first arc looks more continuous than the [earlier Vanilla example](docs/shadow/live.webp). The second still shows small bends near the bottom. The curve connects FK samples from motor references. To test smoothness, compare both models on identical inputs at 30 Hz and measure changes in velocity and acceleration separately for the raw commands and the simulated motion. These screenshots alone cannot establish a reduction in jerk or isolate the effect of FK.
+
+<details>
+<summary>Earlier Vanilla ACT run · three training demonstrations</summary>
 
 With the tube on the table, the simulated arm appeared to reach toward it. When the operator held the tube in the gripper, the preview moved toward the bin.
 
@@ -418,7 +479,9 @@ After the operator released the tube into the bin, the preview appeared to move 
 
 These are qualitative observations from a human-operated session. The tube and bin appear in the camera images but have no simulated contact geometry. We have yet to measure autonomous grasp success or generalization to new scenes.
 
-#### How the preview works
+</details>
+
+### How the preview works
 
 1. Hold the follower still for 250 ms. ACT uses the scene image, wrist image and six encoder readings to produce 100 joint references at 30 Hz.
 2. MuJoCo starts at the calibrated joint positions with zero initial velocity. It applies each reference in sequence and integrates the motion over 3.33 seconds.
@@ -426,13 +489,11 @@ These are qualitative observations from a human-operated session. The tube and b
 
 [Watch two offline replay cycles (MP4)](docs/shadow/ghost-replay.mp4?raw=true) · This example uses a recorded frame and the simplified model. The live screenshots above use the Menagerie model.
 
-#### Why keep the 3D view?
+### Why keep the 3D view?
 
 Press **G** to inspect the reference sequence. The purple line connects the FK positions of the commanded angles. A servo can receive its next reference before reaching the previous one. Ghost Overlay shows how the simulated arm responds over time, while this view lets us inspect the commands themselves.
 
-![Live SO-101 teleoperation with XIMEA and wrist images, the Menagerie arm and ACT trajectory](docs/shadow/live.webp)
-
-In this frame, the green D50 center and the orange first target are **132.6 mm apart**, even though all 100 targets are within the model's joint ranges. The dotted line shows that gap. The prediction used inputs 128 ms old while the encoder reading was 13 ms old. Motion during that interval can contribute to the difference.
+The dotted line measures the gap to the first reference. A gap can exist even when every reference falls inside the joint limits. The input and encoder timestamps can also differ. In the first example the display reports 159 ms and 11 ms respectively.
 
 | Display | How to read it |
 | --- | --- |
@@ -442,19 +503,21 @@ In this frame, the green D50 center and the orange first target are **132.6 mm a
 | Live to ACT[0] | Straight-line distance in mm between the displayed points |
 | Model limits | Number of predicted poses outside at least one MuJoCo joint range |
 
-Vanilla ACT consumes two RGB images and six joint readings. FK supplies the visualization. The D50 center is attached to the moving jaw. It is distinct from the fingertip contact point. ArUco markers align the display with the scene camera at startup.
+FK C uses the seven FK points as model inputs. Both Vanilla and FK C use FK for visualization. The D50 center is attached to the moving jaw. It is distinct from the fingertip contact point. ArUco markers align the display with the scene camera at startup.
 
-#### Run Shadow Mode on Windows
+### Run Shadow Mode on Windows
 
 Use a configured LeRobot environment and a calibrated profile in `local/d50_one/`. Replace the example filename with the downloaded checkpoint ZIP. First check rendering without connecting hardware.
 
 ```cmd
 conda activate lerobot
 cd /d C:\so101-act-extended
-set "ACT=%USERPROFILE%\Downloads\train_f0fc81_vanilla_act.zip"
+set "ACT=%USERPROFILE%\Downloads\ACT_C_best.zip"
 python -m so101_act.shadow --check --model "%ACT%"
 start local\shadow\preview.png
 ```
+
+*Earlier Vanilla rendering example with synthetic inputs.*
 
 ![Offline CUDA and Menagerie render check with two black synthetic camera inputs](docs/shadow/offline.webp)
 
@@ -470,11 +533,57 @@ python -m so101_act.shadow --teleop --model "%ACT%" --wrist 0
 
 Press **G** to switch between Ghost Overlay and the 3D view. In 3D, press **M** for model or skeleton, **D** for D50 center or gripper origin and **R** to restore the camera view. Drag to orbit and scroll to zoom. See the [Shadow Mode guide](docs/shadow-mode.md) for model paths, camera recovery and observer-only mode.
 
-#### Check the simulation against recorded motion
+### Check the simulation against recorded motion
 
 Run `python -m so101_act.replay_dynamics --dataset "PATH_TO_RAW_RECORDING"` with the local Menagerie scene. This offline check replays recorded motor references and compares the simulated motion with measured joints. It writes a [report and per-episode CSV files](docs/dynamics-replay.md) under `local/dynamics/`. It requires no robot, cameras or ACT checkpoint.
 
-### Autopilot (planned)
+<a id="attention"></a>
+### Shadow v8 · Live attention with FK C
+
+![FK C attention while approaching the tube, with the strongest wrist response on the finger](docs/shadow/fkc-attention.webp)
+
+*At this pose the wrist map highlights the finger. The FK group receives 2.816% across 21 tokens (0.84× uniform), while the motor token receives 0.152% (0.95× uniform). Compare the cap region in the next view.*
+
+![FK C camera views and decoder attention near the tube cap and bin](docs/shadow/attention-cap.webp)
+
+During teleoperation the operator saw the simulated arm approach the tube and turn toward the bin after grasping. The wrist map sometimes highlights the white cap. In the scene view, the bin and arm often stand out more than the tube. These are qualitative observations from a human-controlled session. The preview does not establish autonomous pick-and-place success.
+
+<details>
+<summary>Compare the tube on the table, in the gripper and in the bin</summary>
+
+![Tube on the table beside the open gripper](docs/shadow/attention-table.webp)
+
+![Tube held between the fingers](docs/shadow/attention-grasp.webp)
+
+![Tube inside the bin](docs/shadow/attention-bin.webp)
+
+</details>
+
+**Offline check.** From the project root in the LeRobot environment, substitute the extracted dataset directory below. Open `local\shadow\attention.png` to inspect the result.
+
+```cmd
+set "ACT=%USERPROFILE%\Downloads\ACT_C_best.zip"
+python -m so101_act.shadow --check --attention --sticks --model "%ACT%" --dataset "C:\path\to\dataset" --episode 2 --frame 186
+```
+
+**Live session.** Enter starts physical leader control. ACT only supplies the display. X closes the display while teleoperation continues. Support the arm before ending teleoperation with Q and Y.
+
+```cmd
+python -m so101_act.shadow --teleop --model "%ACT%" --wrist 0 --attention-hz 6
+```
+
+| Key | View |
+| --- | --- |
+| A / G | Toggle attention / switch between Ghost Overlay and 3D |
+| L | Switch the top row between live video and the exact frames used for inference |
+| H / T | Cycle decoder heads / action queries |
+| [ / ] / 0 | Step through queries / restore averages |
+
+The lower row always uses the frames that produced the prediction. Both maps show final decoder cross-attention on a shared scale that saturates at twice the uniform weight. **Share** sums weights across a group. **vs uniform** accounts for its token count. A 21-token FK group can collect much more total weight than the single motor token even when individual tokens receive similar weights.
+
+To check whether predictions change, run the [intervention notebook](notebooks/SO101_ACT_C_Motor_Attention.ipynb) with the same dataset and best checkpoint. It swaps motor and FK inputs separately while keeping the images fixed. These swaps can create inconsistent poses, so interpret them as sensitivity checks. See the [Turkish controls and timing guide](docs/shadow-attention.md).
+
+## Autopilot (planned)
 
 The trained policy uses both camera views and the current follower state. FK features must use the same units, coordinate frame and token order as training.
 
@@ -499,34 +608,15 @@ flowchart TD
 
 This diagram describes the intended control loop. Command limits, rejection of stale observations and stop behavior still need verification before deployment on hardware.
 
-### Proposed FK-extended training
-
-```mermaid
-flowchart TD
-    Z[("Episode Studio export")] --> D["Check integrity and timing"]
-    D --> T["Split by episode"]
-    T --> V["Two camera views"]
-    T --> Q["Measured joint positions"]
-    T --> A["Future action chunks"]
-    Q --> FK["Shared RobotFK"]
-    P["Recorded profile and fingertip offsets"] --> FK
-    FK --> E["Base-frame XYZ and positional encoding"]
-    V --> M["Train ACT"]
-    Q --> M
-    E --> M
-    A --> M
-    M --> O[("Model, normalization and feature order")]
-```
-
 <a id="experiment"></a>
 ## Measuring the contribution of FK
 
-We will train two models on the same demonstrations with the same episode split. All frames from a given episode stay in one split to prevent leakage between training and evaluation.
+For a controlled comparison, we will train two models on the same demonstrations with the same episode split. All frames from a given episode stay in one split to prevent leakage between training and evaluation.
 
 | Model | Inputs |
 | --- | --- |
 | Baseline ACT | Both camera views and motor states |
-| Extended ACT | Baseline inputs plus XYZ tokens for both fingertips |
+| Extended ACT | Baseline inputs plus 21 XYZ tokens for seven points |
 
 Our primary metric is the fraction of trials in which the robot grasps the object and releases it inside the target bin. We will count failures separately for approach, grasp, transport and release. We will repeat the evaluation after small camera shifts and changes to the object's starting position.
 
@@ -534,6 +624,8 @@ Our primary metric is the fraction of trials in which the robot grasps the objec
 
 | File | Purpose |
 | --- | --- |
+| [shadow_fk.py](so101_act/shadow_fk.py) | Prepare FK inputs for Extended ACT |
+| [shadow_attention.py](so101_act/shadow_attention.py) | Capture decoder attention and render camera overlays |
 | [Vanilla ACT notebook](notebooks/SO101_Vanilla_ACT_Colab_v1_1.ipynb) | Train with LeRobot and export a local checkpoint |
 | [shadow_ghost.py](so101_act/shadow_ghost.py) | Manage the fading preview and reset it when the physical arm moves |
 | [replay_dynamics.py](so101_act/replay_dynamics.py) | Step MuJoCo through joint references and evaluate recorded episodes |

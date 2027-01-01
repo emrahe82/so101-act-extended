@@ -1,13 +1,12 @@
 # Shadow v8 · Kamera attention görünümü
 
-Bu paket v7 üzerine kurulur. Eski Shadow oturumu kapalıyken proje kökünde çalıştır. LeRobot 0.7.1 ile hazırlanan Vanilla ACT ve FK B/C ağırlıkları desteklenir. Model ZIP’i ayrıca gerekir. ZIP içindeki Python dosyaları çalıştırılmaz.
+Eski Shadow oturumu kapalıyken proje kökünde çalıştır. LeRobot 0.7.1 ile hazırlanan Vanilla ACT ve FK B/C ağırlıkları desteklenir. Model ZIP’i ayrıca gerekir. ZIP içindeki Python dosyaları çalıştırılmaz.
 
 ## Donanım olmadan
 
 ```cmd
 conda activate lerobot
 cd /d C:\so101-act-extended
-tar -xf "%USERPROFILE%\Downloads\SO101-Shadow-v8.zip"
 python -m unittest discover -s tests -p "test_shadow*.py"
 set "ACT=%USERPROFILE%\Downloads\ACT_C_best.zip"
 python -m so101_act.shadow --check --attention --sticks --model "%ACT%"
