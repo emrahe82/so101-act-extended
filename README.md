@@ -585,7 +585,7 @@ To check whether predictions change, run the [intervention notebook](notebooks/S
 
 ## 05 · Autopilot
 
-[![The real SO-101 carrying the tube toward the bin](docs/auto/transfer.jpg)](docs/auto/pick-place.mp4?raw=true)
+[![SO-101 grasping the tube, carrying it to the bin and releasing it](docs/auto/demo.gif)](docs/auto/pick-place.mp4?raw=true)
 
 [Watch the autonomous pick-and-place trial · MP4 · 11.8 s · 8.7 MB](docs/auto/pick-place.mp4?raw=true) · [Rollout report, USB tests and log guide](docs/autopilot.md)
 
@@ -642,6 +642,15 @@ Our primary metric is the fraction of trials in which the robot grasps the objec
 Keep calibration profiles, experiment recordings and model weights in `local/` to exclude them from Git.
 
 ## References
+
+### ArUco and CucoMarker
+
+We thank the University of Córdoba researchers who developed these marker systems and shared their work. Four **ArUco** markers give us a fixed reference on the table. Eleven pentagonal **CucoMarker** faces on the D50 let us track the moving jaw as it turns. Together they let us compare the pose we see through the camera with the pose we compute from motor readings.
+
+- **ArUco** — S. Garrido-Jurado, R. Muñoz-Salinas, F. J. Madrid-Cuevas and M. J. Marín-Jiménez. [Automatic generation and detection of highly reliable fiducial markers under occlusion](https://doi.org/10.1016/j.patcog.2014.01.005). *Pattern Recognition* 47, 2280–2292 (2014).
+- **CucoMarker and the D50 marker design** — [Fiducial Objects software and resources](https://sourceforge.net/projects/fiducialobject/files/). For the design and evaluation of multi-face markers, see P. García-Ruiz, F. J. Romero-Ramirez, R. Muñoz-Salinas, M. J. Marín-Jiménez and R. Medina-Carnicer, [Fiducial Objects: Custom Design and Evaluation](https://doi.org/10.3390/s23249649). *Sensors* 23, 9649 (2023).
+
+### Learning and simulation
 
 - Zhao et al., [Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware](https://arxiv.org/abs/2304.13705) (2023). The original ACT paper.
 - [ACT reference implementation](https://github.com/tonyzhaozh/act)
