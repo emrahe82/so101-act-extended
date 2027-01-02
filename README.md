@@ -12,7 +12,7 @@ We study this question on an SO-101 arm that learns from human demonstrations. T
 
 We trained FK C on **two demonstrations** and used a third for validation. The best checkpoint reached **0.51321 validation L1 at step 3,200**. [See the training curves](#extended-act) or [compare the 3D path and simulation](#shadow-mode).
 
-[Extended ACT training](#extended-act) · [Live attention](#attention) · [Vanilla ACT](#vanilla-act) · [Shadow Mode](#shadow-mode) · [Episode Studio](#episode-studio) · [Live FK results](#live-fk-results) · [Camera setup and rates](#cameras-and-frame-rates) · [Quick start](#quick-start) · [ACT and FK](#act-and-fk) · [System architecture](#architecture) · [Experiment design](#experiment) · [Code map](#code-map)
+[Autopilot](#05--autopilot) · [Extended ACT training](#extended-act) · [Live attention](#attention) · [Vanilla ACT](#vanilla-act) · [Shadow Mode](#shadow-mode) · [Episode Studio](#episode-studio) · [Live FK results](#live-fk-results) · [Camera setup and rates](#cameras-and-frame-rates) · [Quick start](#quick-start) · [ACT and FK](#act-and-fk) · [System architecture](#architecture) · [Experiment design](#experiment) · [Code map](#code-map)
 
 ## ACT and FK
 
@@ -583,30 +583,25 @@ The lower row always uses the frames that produced the prediction. Both maps sho
 
 To check whether predictions change, run the [intervention notebook](notebooks/SO101_ACT_C_Motor_Attention.ipynb) with the same dataset and best checkpoint. It swaps motor and FK inputs separately while keeping the images fixed. These swaps can create inconsistent poses, so interpret them as sensitivity checks. See the [Turkish controls and timing guide](docs/shadow-attention.md).
 
-## Autopilot (planned)
+## 05 · Autopilot
 
-The trained policy uses both camera views and the current follower state. FK features must use the same units, coordinate frame and token order as training.
+[![The real SO-101 carrying the tube toward the bin](docs/auto/transfer.jpg)](docs/auto/pick-place.mp4?raw=true)
 
-```mermaid
-flowchart TD
-    I["Scene and wrist images"] --> V["Visual tokens"]
-    Q["Follower encoder readings"] --> J["Joint inputs"]
-    Q --> F["Calibrated FK"]
-    F --> XYZ["Fixed and moving fingertip XYZ"]
-    XYZ --> PE["Physical position tokens"]
-    V --> ACT["Extended ACT"]
-    J --> ACT
-    PE --> ACT
-    ACT --> CH["Action chunk"]
-    CH --> S{"Fresh observation and command within limits?"}
-    S -->|Yes| R["Send command to follower"]
-    S -->|No| STOP["Stop execution"]
-    R --> N["Next observation"]
-    N --> I
-    N --> Q
+[Watch the autonomous pick-and-place trial · MP4 · 11.8 s · 8.7 MB](docs/auto/pick-place.mp4?raw=true) · [Rollout report, USB tests and log guide](docs/autopilot.md)
+
+In this trial the arm grasps the tube near its cap, carries it over the bin and releases it. The operator also reported frequent misses in other trials despite smooth motion. We have no measured success rate yet.
+
+This later FK C experiment used **48 training, 6 validation and 6 test episodes**. The two-demonstration results above describe the earlier Shadow experiment. In Shadow the operator drives the arm. In live Autopilot the policy sends targets to the follower.
+
+To check the cameras and policy with simulated motors, run the following in the configured Windows environment. This test leaves any existing motor torque unchanged.
+
+```cmd
+set "ACT=%USERPROFILE%\Downloads\ACT_C_best_4K.zip"
+python -m so101_act.logged_rollout --camera-test --model "%ACT%" --seconds 20 --temporal-ensemble 0.01
 ```
 
-This diagram describes the intended control loop. Command limits, rejection of stale observations and stop behavior still need verification before deployment on hardware.
+The direct-USB camera test reached **29.97 Hz** over 20 seconds. It did not exercise the motor bus. Read the [camera fault and torque notes](docs/autopilot.md#camera-faults-and-torque) before using hardware.
+
 
 <a id="experiment"></a>
 ## Measuring the contribution of FK
@@ -624,6 +619,7 @@ Our primary metric is the fraction of trials in which the robot grasps the objec
 
 | File | Purpose |
 | --- | --- |
+| [logged_rollout.py](so101_act/logged_rollout.py) and [flightlog.py](so101_act/flightlog.py) | Run ACT and record camera, inference and command timing |
 | [shadow_fk.py](so101_act/shadow_fk.py) | Prepare FK inputs for Extended ACT |
 | [shadow_attention.py](so101_act/shadow_attention.py) | Capture decoder attention and render camera overlays |
 | [Vanilla ACT notebook](notebooks/SO101_Vanilla_ACT_Colab_v1_1.ipynb) | Train with LeRobot and export a local checkpoint |
